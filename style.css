@@ -22,13 +22,13 @@ body {
   width: 100vw;
   display: flex;
   justify-content: center;
-  align-items: stretch;
+  align-items: center;
   overflow: hidden;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-/* Coluna principal vertical com barras laterais nas bordas esquerda/direita */
+/* Coluna principal com barras laterais */
 .handycam-chassis {
   width: 100%;
   max-width: 440px;
@@ -39,25 +39,33 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  align-items: center;
+  padding: 8px;
+  gap: 8px;
   overflow: hidden;
 }
 
-/* Pré-visualização ocupando da borda superior até o fim do painel de botões, mantendo barras laterais */
+/* Tela de visualização reduzida e em 9:16 exato para corresponder fielmente à captura */
 .viewfinder-container {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
+  height: 100%;
+  max-height: 54dvh;
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  margin: 0 auto;
   background: #000;
-  border-bottom: 2px solid var(--border-metal);
+  border: 2px solid var(--border-metal);
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.95);
   overflow: hidden;
+  flex-shrink: 1;
 }
 
+/* object-fit: contain garante que você veja exatamente o enquadramento 9:16 do arquivo final */
 #gl-canvas {
   width: 100%;
   height: 100%;
   display: block;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .shutter-flash {
@@ -79,14 +87,14 @@ body {
 .hud-overlay {
   position: absolute;
   inset: 0;
-  padding: 10px 10px;
+  padding: 8px 8px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   pointer-events: none;
   text-shadow: 0 0 6px var(--lcd-glow), 1px 1px 0 #000;
   font-weight: bold;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.3px;
 }
 
 .hud-top, .hud-bottom {
@@ -95,7 +103,7 @@ body {
   justify-content: space-between;
   align-items: center;
   width: 100%;
-  font-size: clamp(9px, 2.5vw, 12px);
+  font-size: clamp(8px, 2.2vw, 11px);
   white-space: nowrap;
 }
 
@@ -103,7 +111,7 @@ body {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .status-badge.standby {
@@ -118,23 +126,23 @@ body {
 
 .nightshot-tag {
   border: 1px solid var(--lcd-green);
-  padding: 1px 4px;
-  font-size: 0.82em;
+  padding: 1px 3px;
+  font-size: 0.8em;
   background: rgba(0, 30, 5, 0.5);
 }
 
 .battery-icon {
   border: 1px solid var(--lcd-green);
   padding: 1px 3px;
-  font-size: 0.82em;
+  font-size: 0.8em;
 }
 
 .hud-crosshair {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   transform: translate(-50%, -50%);
   border: 1px solid rgba(77, 255, 115, 0.35);
 }
@@ -142,12 +150,12 @@ body {
 .hud-telemetry {
   display: flex;
   flex-direction: row;
-  gap: 5px;
-  font-size: 0.82em;
+  gap: 4px;
+  font-size: 0.8em;
 }
 
 .hud-date {
-  font-size: 0.82em;
+  font-size: 0.8em;
 }
 
 .start-screen {
@@ -157,37 +165,39 @@ body {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 12px;
+  padding: 10px;
   z-index: 10;
 }
 
 .boot-box {
   text-align: center;
   border: 1px solid var(--lcd-green);
-  padding: 16px 12px;
+  padding: 14px 10px;
   background: #070d07;
 }
 
 .boot-title {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: bold;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .boot-sub {
-  font-size: 10px;
+  font-size: 9px;
   opacity: 0.8;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
-/* Painel de Controles até o fim inferior */
+/* Painel de Controles */
 .control-deck {
+  width: 100%;
   background: linear-gradient(180deg, #161a16 0%, #0d0f0d 100%);
+  border: 1px solid #2c322c;
   padding: 7px 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  flex: 0 0 auto;
+  flex-shrink: 0;
 }
 
 .sliders-rack {
@@ -247,7 +257,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: #1f241f;
   color: var(--lcd-green);
   border: 1px solid #3c473c;
-  padding: 8px 5px;
+  padding: 8px 6px;
   font-size: 11px;
   font-weight: bold;
   text-align: center;
@@ -279,7 +289,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .photo-btn {
-  flex: 0.85;
+  flex: 1;
   border-color: #4a6b4a;
   background: #1a261a;
   font-size: 11px;
@@ -313,7 +323,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .download-btn {
-  flex: 0.95;
+  flex: 1;
   background: #123318;
   border-color: var(--lcd-green);
   font-size: 11px;
@@ -323,12 +333,149 @@ input[type="range"]::-webkit-slider-thumb {
   font-variant-numeric: tabular-nums;
 }
 
+/* Modal de Lista de Mídias Capturadas */
+.media-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.84);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 14px;
+  z-index: 30;
+}
+
+.media-modal.hidden {
+  display: none;
+}
+
+.media-modal-box {
+  width: 100%;
+  max-width: 420px;
+  max-height: 82dvh;
+  background: #0e120e;
+  border: 2px solid var(--lcd-green);
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.95);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.media-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 10px;
+  background: #161c16;
+  border-bottom: 1px solid #2c382c;
+  gap: 8px;
+}
+
+.media-modal-title {
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 0.4px;
+}
+
+.media-modal-actions {
+  display: flex;
+  gap: 6px;
+}
+
 .clear-btn {
-  flex: 0.45;
-  background: #221616;
-  border-color: #5c2828;
-  color: #ff8a8a;
+  padding: 5px 7px;
   font-size: 10px;
+  background: #281414;
+  border-color: #6b2b2b;
+  color: #ff8c8c;
+}
+
+.close-btn {
+  padding: 5px 9px;
+  font-size: 11px;
+  background: #1d241d;
+}
+
+.media-list {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.media-empty {
+  text-align: center;
+  padding: 24px 12px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.media-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px;
+  background: #141914;
+  border: 1px solid #2a342a;
+}
+
+.media-thumb-wrap {
+  width: 42px;
+  height: 74px;
+  background: #000;
+  border: 1px solid #354235;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.media-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.media-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.media-kind {
+  font-size: 10px;
+  font-weight: bold;
+  color: var(--lcd-green);
+}
+
+.media-kind.video {
+  color: #ff8585;
+}
+
+.media-datetime,
+.media-size {
+  font-size: 10px;
+  color: #b7f5c4;
+  opacity: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-save-btn {
+  flex-shrink: 0;
+  padding: 8px 10px;
+  font-size: 10px;
+  background: #14381b;
+  border-color: var(--lcd-green);
+  color: var(--lcd-green);
 }
 
 .hidden {

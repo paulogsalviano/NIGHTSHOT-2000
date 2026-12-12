@@ -12,8 +12,14 @@ const btnFlip = document.getElementById('btn-flip');
 const btnPhoto = document.getElementById('btn-photo');
 const btnRec = document.getElementById('btn-rec');
 const btnRecLabel = document.getElementById('btn-rec-label');
-const btnSaveAll = document.getElementById('btn-save-all');
-const btnClearBin = document.getElementById('btn-clear-bin');
+const btnSaveOpen = document.getElementById('btn-save-open');
+
+// Modal da Lista de Mídias
+const mediaModal = document.getElementById('media-modal');
+const mediaModalTitle = document.getElementById('media-modal-title');
+const mediaListEl = document.getElementById('media-list');
+const btnCloseModal = document.getElementById('btn-close-modal');
+const btnClearAll = document.getElementById('btn-clear-all');
 
 // Sliders & Readouts
 const fisheyeSlider = document.getElementById('fisheye-slider');
@@ -49,8 +55,8 @@ let renderLoopRunning = false;
 let wakeLock = null;
 let sharedAudioCtx = null;
 
-// Armazenamento de múltiplos arquivos capturados na sessão (fotos + vídeos)
-const capturedItems = []; // { filename, blob, url }
+// Armazenamento de mídias capturadas na sessão
+const capturedItems = []; // { id, type, filename, blob, url, thumbUrl, dateStr, timeStr, sizeStr }
 
 const RESOLUTIONS = {
   '360':  { width: 360,  height: 640,  label: '360P',   bitrate: 1800000 },
@@ -71,58 +77,176 @@ const params = {
 };
 
 // ==========================================
-// 1. ARMAZENAMENTO DE MÚLTIPLOS ARQUIVOS & SALVAR TUDO
+// 1. FORMATAÇÃO DE DATA, HORA E TAMANHO
 // ==========================================
-function updateBatchButtons() {
+function formatDateAndTime(dateObj) {
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const year = dateObj.getFullYear();
+
+  const hours = String(dateObj.getHours()).padStart(2, '0');
+  const minutes = String(dateObj.getMinutes()).padStart(2, '0');
+  const seconds = String(dateObj.getSeconds()).padStart(2, '0');
+
+  return {
+    dateStr: `${day}/${month}/${year}`,
+    timeStr: `${hours}:${minutes}:${seconds}`
+  };
+}
+
+function formatFileSize(bytes) {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  return `${mb.toFixed(2)} MB`;
+}
+
+// ==========================================
+// 2. LISTA DE MÍDIAS & BOTÃO SAVE (N)
+// ==========================================
+function updateSaveButtonCounter() {
   const count = capturedItems.length;
+  btnSaveOpen.textContent = `SAVE (${count})`;
+  mediaModalTitle.textContent = `CAPTURED MEDIA (${count})`;
   if (count > 0) {
-    btnSaveAll.textContent = `SAVE (${count})`;
-    btnSaveAll.classList.remove('hidden');
-    btnClearBin.classList.remove('hidden');
+    btnSaveOpen.classList.remove('hidden');
   } else {
-    btnSaveAll.classList.add('hidden');
-    btnClearBin.classList.add('hidden');
+    btnSaveOpen.classList.add('hidden');
   }
 }
 
-function storeCapturedBlob(blob, filename) {
-  if (!blob) return;
-  const url = URL.createObjectURL(blob);
-  capturedItems.push({ filename, blob, url });
-  updateBatchButtons();
+function renderMediaList() {
+  mediaListEl.innerHTML = '';
+
+  if (capturedItems.length === 0) {
+    const emptyDiv = document.createElement('div');
+    emptyDiv.className = 'media-empty';
+    emptyDiv.textContent = 'NENHUMA MÍDIA CAPTURADA AINDA.';
+    mediaListEl.appendChild(emptyDiv);
+    return;
+  }
+
+  // Exibe da captura mais recente para a mais antiga
+  for (let i = capturedItems.length - 1; i >= 0; i--) {
+    const item = capturedItems[i];
+
+    const row = document.createElement('div');
+    row.className = 'media-item';
+
+    const thumbWrap = document.createElement('div');
+    thumbWrap.className = 'media-thumb-wrap';
+
+    if (item.type === 'photo') {
+      const img = document.createElement('img');
+      img.className = 'media-thumb';
+      img.src = item.url;
+      img.alt = item.filename;
+      thumbWrap.appendChild(img);
+    } else {
+      const vid = document.createElement('video');
+      vid.className = 'media-thumb';
+      vid.src = item.url;
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = 'metadata';
+      thumbWrap.appendChild(vid);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'media-meta';
+
+    const kind = document.createElement('span');
+    kind.className = `media-kind ${item.type === 'video' ? 'video' : ''}`;
+    kind.textContent = item.type === 'photo' ? '[FOTO 9:16]' : '[VÍDEO 9:16]';
+
+    const dt = document.createElement('span');
+    dt.className = 'media-datetime';
+    dt.textContent = `${item.dateStr} • ${item.timeStr}`;
+
+    const sz = document.createElement('span');
+    sz.className = 'media-size';
+    sz.textContent = `TAM: ${item.sizeStr}`;
+
+    meta.appendChild(kind);
+    meta.appendChild(dt);
+    meta.appendChild(sz);
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'hw-btn media-save-btn';
+    saveBtn.textContent = 'SAVE';
+    saveBtn.addEventListener('click', () => triggerSingleDownload(item));
+
+    row.appendChild(thumbWrap);
+    row.appendChild(meta);
+    row.appendChild(saveBtn);
+
+    mediaListEl.appendChild(row);
+  }
 }
 
-function clearCapturedItems() {
+function openMediaModal() {
+  renderMediaList();
+  mediaModal.classList.remove('hidden');
+}
+
+function closeMediaModal() {
+  mediaModal.classList.add('hidden');
+  ensureVideoPlaying();
+}
+
+function triggerSingleDownload(item) {
+  if (!item || !item.url) return;
+  const link = document.createElement('a');
+  link.href = item.url;
+  link.download = item.filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  setTimeout(() => {
+    ensureVideoPlaying();
+  }, 350);
+}
+
+function addCapturedMedia(type, blob, filename) {
+  if (!blob) return;
+  const nowDate = new Date();
+  const { dateStr, timeStr } = formatDateAndTime(nowDate);
+  const sizeStr = formatFileSize(blob.size);
+  const url = URL.createObjectURL(blob);
+
+  capturedItems.push({
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    type,
+    filename,
+    blob,
+    url,
+    dateStr,
+    timeStr,
+    sizeStr
+  });
+
+  updateSaveButtonCounter();
+  if (!mediaModal.classList.contains('hidden')) {
+    renderMediaList();
+  }
+}
+
+function clearAllCapturedMedia() {
   while (capturedItems.length > 0) {
     const item = capturedItems.pop();
     if (item.url) URL.revokeObjectURL(item.url);
   }
-  updateBatchButtons();
-}
-
-// Dispara o download de todos os arquivos armazenados em sequência rápida
-async function saveAllCapturedItems() {
-  if (capturedItems.length === 0) return;
-
-  for (let i = 0; i < capturedItems.length; i++) {
-    const item = capturedItems[i];
-    const link = document.createElement('a');
-    link.href = item.url;
-    link.download = item.filename;
-    link.style.display = 'none';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    // Pequena pausa para o navegador/iOS processar cada arquivo sem engolir o próximo
-    await new Promise(resolve => setTimeout(resolve, 350));
-  }
-
-  await ensureVideoPlaying();
+  updateSaveButtonCounter();
+  renderMediaList();
 }
 
 // ==========================================
-// 2. SCREEN WAKE LOCK
+// 3. SCREEN WAKE LOCK
 // ==========================================
 async function requestScreenWakeLock() {
   if ('wakeLock' in navigator) {
@@ -148,7 +272,7 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 // ==========================================
-// 3. INICIALIZAÇÃO WEBGL
+// 4. INICIALIZAÇÃO WEBGL
 // ==========================================
 function createShader(gl, type, source) {
   const shader = gl.createShader(type);
@@ -209,7 +333,7 @@ const uNightLevel = gl.getUniformLocation(program, 'u_nightLevel');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
 
 // ==========================================
-// 4. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
+// 5. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
 // ==========================================
 async function ensureVideoPlaying() {
   if (!currentStream) return;
@@ -376,7 +500,7 @@ function playShutterSound() {
 }
 
 // ==========================================
-// 5. CAPTURA DE FOTO E VÍDEO PARA A FILA
+// 6. CAPTURA DE FOTO E VÍDEO
 // ==========================================
 function capturePhoto() {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
@@ -392,7 +516,7 @@ function capturePhoto() {
   canvas.toBlob(async (blob) => {
     if (!blob) return;
     const filename = `NIGHTSHOT_2000_PHOTO_${target.label}_${Date.now()}.jpg`;
-    storeCapturedBlob(blob, filename);
+    addCapturedMedia('photo', blob, filename);
     await ensureVideoPlaying();
   }, 'image/jpeg', 0.94);
 }
@@ -436,7 +560,7 @@ function toggleRecording() {
       const ext = selectedMime.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(recordedChunks, { type: selectedMime || 'video/mp4' });
       const filename = `NIGHTSHOT_2000_VIDEO_${target.label}_${Date.now()}.${ext}`;
-      storeCapturedBlob(blob, filename);
+      addCapturedMedia('video', blob, filename);
       resSelect.disabled = false;
 
       await ensureVideoPlaying();
@@ -460,7 +584,7 @@ function toggleRecording() {
 }
 
 // ==========================================
-// 6. EVENTOS DOS CONTROLES
+// 7. EVENTOS DOS CONTROLES
 // ==========================================
 btnPower.addEventListener('click', async () => {
   await startCamera();
@@ -498,8 +622,15 @@ btnFlip.addEventListener('click', async () => {
 
 btnPhoto.addEventListener('click', capturePhoto);
 btnRec.addEventListener('click', toggleRecording);
-btnSaveAll.addEventListener('click', saveAllCapturedItems);
-btnClearBin.addEventListener('click', clearCapturedItems);
+btnSaveOpen.addEventListener('click', openMediaModal);
+btnCloseModal.addEventListener('click', closeMediaModal);
+btnClearAll.addEventListener('click', clearAllCapturedMedia);
+
+mediaModal.addEventListener('click', (e) => {
+  if (e.target === mediaModal) {
+    closeMediaModal();
+  }
+});
 
 fisheyeSlider.addEventListener('input', (e) => {
   params.fisheye = parseFloat(e.target.value);

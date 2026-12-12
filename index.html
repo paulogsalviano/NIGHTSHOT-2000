@@ -6,13 +6,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.5</title>
+  <title>NIGHTSHOT 2000 // V2.6</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="handycam-chassis">
-    <!-- Pré-visualização vertical 9:16 com barras laterais, indo até o fim do painel de botões -->
+    <!-- Tela de visualização da câmera reduzida e fiel à orientação 9:16 do arquivo final -->
     <div class="viewfinder-container">
       <canvas id="gl-canvas" width="720" height="1280"></canvas>
 
@@ -117,7 +117,7 @@
         <button id="btn-flip" class="hw-btn" title="Alternar Câmera">CAM FLIP</button>
       </div>
 
-      <!-- Linha 3: Transporte (FOTO + REC + SAVE ALL + CLEAR) -->
+      <!-- Linha 3: Transporte (FOTO + REC + SAVE (N)) -->
       <div class="buttons-rack">
         <button id="btn-photo" class="hw-btn photo-btn" title="Capturar Foto">
           [◎] PHOTO
@@ -126,13 +126,24 @@
           <span class="rec-dot"></span>
           <span id="btn-rec-label">REC</span>
         </button>
-        <button id="btn-save-all" class="hw-btn download-btn hidden" title="Salvar todos os arquivos armazenados">
+        <button id="btn-save-open" class="hw-btn download-btn hidden" title="Abrir lista de mídias capturadas">
           SAVE (0)
         </button>
-        <button id="btn-clear-bin" class="hw-btn clear-btn hidden" title="Limpar arquivos armazenados">
-          CLR
-        </button>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal / Lista de Mídias Capturadas -->
+  <div id="media-modal" class="media-modal hidden" role="dialog" aria-modal="true" aria-labelledby="media-modal-title">
+    <div class="media-modal-box">
+      <div class="media-modal-header">
+        <span id="media-modal-title" class="media-modal-title">CAPTURED MEDIA (0)</span>
+        <div class="media-modal-actions">
+          <button id="btn-clear-all" class="hw-btn clear-btn" title="Apagar todos os itens da lista">CLR ALL</button>
+          <button id="btn-close-modal" class="hw-btn close-btn" title="Fechar lista">X</button>
+        </div>
+      </div>
+      <div id="media-list" class="media-list"></div>
     </div>
   </div>
 
