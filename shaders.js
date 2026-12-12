@@ -54,17 +54,22 @@ const FRAGMENT_SHADER_SOURCE = `
     return corrected;
   }
 
-  // Fisheye redondo clássico com curva suave que não estoura/inverte como tan() puro
+  // Fisheye convexo ("inchando" o centro e jogando as bordas para fora, sem inverter/espelhar)
   vec2 applyFisheye(vec2 normCoord, float strength, out float r) {
     r = length(normCoord);
-    if (strength <= 0.001) {
+    if (strength <= 0.001 || r <= 0.00001) {
       return normCoord;
     }
-    float power = mix(0.0, 1.25, strength);
-    float theta = atan(normCoord.y, normCoord.x);
-    float distortedR = sin(min(r * power, 1.48)) / sin(min(1.0 * power, 1.48));
-    distortedR = mix(r, distortedR * 0.90, strength);
-    return vec2(cos(theta), sin(theta)) * distortedR;
+    float bulge = mix(0.0, 0.65, strength);
+    float rClamped = min(r, 1.45);
+    float distortedR = (rClamped * (1.0 + bulge * rClamped * rClamped)) / (1.0 + bulge);
+    // Preserva o raio além de 1.45 de forma estritamente crescente para nunca dobrar
+    if (r > 1.45) {
+      float maxDistorted = (1.45 * (1.0 + bulge * 1.45 * 1.45)) / (1.0 + bulge);
+      distortedR = maxDistorted + (r - 1.45);
+    }
+    vec2 dir = normCoord / r;
+    return dir * distortedR;
   }
 
   // Amostra luminância com brilho alto para alimentar o CCD Bloom analógico
@@ -215,7 +220,7 @@ const FRAGMENT_SHADER_SOURCE = `
     float vignette = 1.0 - smoothstep(lensRadius * 0.55, lensRadius, r);
     nightshotColor *= mix(0.25, 1.0, vignette);
 
-    // Reflexo sutil no aro do círculo da lente (como antes)
+    // Reflexo sutil no aro do círculo da lente
     if (u_fisheye > 0.15) {
       float rimBand = smoothstep(lensRadius - 0.045, lensRadius - 0.008, r) *
                       (1.0 - smoothstep(lensRadius - 0.008, lensRadius, r));
