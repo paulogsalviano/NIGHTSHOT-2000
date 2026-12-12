@@ -15,7 +15,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280)
   uniform vec2 u_videoRes;       // Resolução real do sensor da câmera
   uniform float u_time;          // Tempo contínuo
-  uniform float u_fisheye;       // 0.0 a 1.0 (intensidade da lente adaptada)
+  uniform float u_fisheye;       // 0.0 a 1.0 (intensidade da lente)
   uniform float u_chromatic;     // 0.0 a 1.0 (aberração cromática)
   uniform float u_grain;         // 0.0 a 1.0 (intensidade da granulação)
   uniform float u_nightLevel;    // 0.0 a 1.0 (intensidade do fósforo verde NightShot)
@@ -36,7 +36,6 @@ const FRAGMENT_SHADER_SOURCE = `
     return fract(sin(n) * 43758.5453123);
   }
 
-  // Converte UV da lente (0..1) para UV do sensor da câmera mantendo proporção real
   vec2 getAspectCorrectedUV(vec2 uv) {
     float canvasAspect = u_resolution.x / u_resolution.y;
     float videoAspect = u_videoRes.x / max(u_videoRes.y, 1.0);
@@ -55,44 +54,22 @@ const FRAGMENT_SHADER_SOURCE = `
     return corrected;
   }
 
-  // Amostra segura: qualquer coordenada fora do quadro real retorna preto puro (0,0,0),
-  // eliminando completamente linhas horizontais esticadas ou bordas espelhadas.
-  vec3 sampleCameraSafe(vec2 screenUV) {
-    if (screenUV.x <= 0.001 || screenUV.x >= 0.999 || screenUV.y <= 0.001 || screenUV.y >= 0.999) {
-      return vec3(0.0);
+  // Fisheye redondo clássico com curva suave que não estoura/inverte como tan() puro
+  vec2 applyFisheye(vec2 normCoord, float strength, out float r) {
+    r = length(normCoord);
+    if (strength <= 0.001) {
+      return normCoord;
     }
-    vec2 camUV = getAspectCorrectedUV(screenUV);
-    if (camUV.x <= 0.001 || camUV.x >= 0.999 || camUV.y <= 0.001 || camUV.y >= 0.999) {
-      return vec3(0.0);
-    }
-    return texture2D(u_image, camUV).rgb;
-  }
-
-  // Curva óptica monotônica de lente Fisheye adaptada (tipo Opteka / Century 0.3x):
-  // Nunca usa tan(r * power) para não ultrapassar pi/2 e inverter/espelhar as bordas.
-  vec2 applyAdaptedFisheye(vec2 circleCoord, float strength, out float r) {
-    r = length(circleCoord);
-    if (strength <= 0.001 || r <= 0.0001) {
-      return circleCoord;
-    }
-
-    // Mapeamento radial estritamente crescente (barril óptico realista)
-    float k1 = mix(0.0, 0.52, strength);
-    float k2 = mix(0.0, 0.28, strength);
-    float r2 = r * r;
-    float r4 = r2 * r2;
-
-    // Leve zoom-out óptico proporcional para simular o campo ultra-wide da lente acoplada
-    float zoomOut = mix(1.0, 0.78, strength);
-    float sourceR = r * (1.0 + k1 * r2 + k2 * r4) * zoomOut;
-
-    vec2 dir = circleCoord / r;
-    return dir * sourceR;
+    float power = mix(0.0, 1.25, strength);
+    float theta = atan(normCoord.y, normCoord.x);
+    float distortedR = sin(min(r * power, 1.48)) / sin(min(1.0 * power, 1.48));
+    distortedR = mix(r, distortedR * 0.90, strength);
+    return vec2(cos(theta), sin(theta)) * distortedR;
   }
 
   // Amostra luminância com brilho alto para alimentar o CCD Bloom analógico
-  vec3 sampleBloomTap(vec2 screenUV) {
-    vec3 s = sampleCameraSafe(screenUV);
+  vec3 sampleBloomTap(vec2 uv) {
+    vec3 s = texture2D(u_image, clamp(uv, 0.001, 0.999)).rgb;
     float l = dot(s, vec3(0.35, 0.50, 0.15));
     float knee = smoothstep(0.52, 0.95, l);
     return s * knee * knee;
@@ -101,28 +78,24 @@ const FRAGMENT_SHADER_SOURCE = `
   void main() {
     float aspect = u_resolution.x / u_resolution.y;
 
-    // Coordenadas normalizadas mantendo círculo geométrico perfeito (aspect-corrected)
     vec2 centered = (v_texCoord - 0.5) * 2.0;
     vec2 circleCoord = vec2(centered.x, centered.y / aspect);
 
     float r = 0.0;
-    vec2 warpedCircle = applyAdaptedFisheye(circleCoord, u_fisheye, r);
+    vec2 warpedCircle = applyFisheye(circleCoord, u_fisheye, r);
 
     vec2 warpedNorm = vec2(warpedCircle.x, warpedCircle.y * aspect);
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
-    // Raio do barril físico da lente adaptada (cresce suavemente conforme o fisheye entra)
-    float barrelRadius = mix(2.35, 1.02, smoothstep(0.0, 1.0, u_fisheye));
+    float lensRadius = mix(2.4, 1.04, u_fisheye);
 
-    // Mascara circular limpa do tubo da lente adaptada
-    float barrelMask = 1.0 - smoothstep(barrelRadius - 0.018, barrelRadius + 0.004, r);
-    if (u_fisheye > 0.05 && barrelMask <= 0.001) {
-      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    if (u_fisheye > 0.05 && r > lensRadius) {
+      gl_FragColor = vec4(0.01, 0.015, 0.01, 1.0);
       return;
     }
 
     // =========================================================
-    // 1. GLITCH ALEATÓRIO INTERMITENTE (sem fract/espelho)
+    // 1. GLITCH ALEATÓRIO INTERMITENTE (sem fract/espelho nas bordas)
     // =========================================================
     float glitchShiftX = 0.0;
     float glitchRollY = 0.0;
@@ -136,35 +109,39 @@ const FRAGMENT_SHADER_SOURCE = `
       float fineBand = hash(vec2(floor(finalUV.y * 72.0), tStep * 1.7 + u_glitchSeed));
 
       if (bandRand > 0.72) {
-        glitchShiftX += (bandRand - 0.85) * 0.16 * u_glitchActive;
+        glitchShiftX += (bandRand - 0.85) * 0.14 * u_glitchActive;
         glitchBurstBand = 1.0;
       }
       if (fineBand > 0.86) {
-        glitchShiftX -= (fineBand - 0.86) * 0.22 * u_glitchActive;
+        glitchShiftX -= (fineBand - 0.86) * 0.18 * u_glitchActive;
         glitchBurstBand = max(glitchBurstBand, 0.75);
       }
 
       float vJitter = hash1(tStep + u_glitchSeed * 13.0);
       if (vJitter > 0.65) {
-        glitchRollY = (vJitter - 0.82) * 0.03 * u_glitchActive;
+        glitchRollY = (vJitter - 0.82) * 0.028 * u_glitchActive;
       }
 
-      glitchExtraCA = 0.016 * u_glitchActive * (0.4 + glitchBurstBand);
+      glitchExtraCA = 0.015 * u_glitchActive * (0.4 + glitchBurstBand);
     }
 
-    vec2 glitchedUV = vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY);
+    // Deslocamento contido dentro da área útil para não dobrar/espelhar as laterais
+    vec2 glitchedUV = vec2(
+      clamp(finalUV.x + glitchShiftX, 0.02, 0.98),
+      clamp(finalUV.y + glitchRollY, 0.02, 0.98)
+    );
 
-    // Aberração cromática radial realista nas bordas da lente adaptada
-    float caAmount = u_chromatic * 0.016 * (r * r) + glitchExtraCA;
+    // Aberração cromática óptica + surto de glitch
+    float caAmount = u_chromatic * 0.018 * (r * r) + glitchExtraCA;
     vec2 dir = normalize(warpedNorm + vec2(0.0001));
 
-    vec2 sUvR = glitchedUV + dir * caAmount;
-    vec2 sUvG = glitchedUV;
-    vec2 sUvB = glitchedUV - dir * caAmount;
+    vec2 uvR = getAspectCorrectedUV(glitchedUV + dir * caAmount);
+    vec2 uvG = getAspectCorrectedUV(glitchedUV);
+    vec2 uvB = getAspectCorrectedUV(glitchedUV - dir * caAmount);
 
-    float colR = sampleCameraSafe(sUvR).r;
-    float colG = sampleCameraSafe(sUvG).g;
-    float colB = sampleCameraSafe(sUvB).b;
+    float colR = texture2D(u_image, clamp(uvR, 0.001, 0.999)).r;
+    float colG = texture2D(u_image, clamp(uvG, 0.001, 0.999)).g;
+    float colB = texture2D(u_image, clamp(uvB, 0.001, 0.999)).b;
 
     // =========================================================
     // 2. CCD BLOOM ANALÓGICO (Estouro de luzes e reflexos)
@@ -176,20 +153,20 @@ const FRAGMENT_SHADER_SOURCE = `
       vec2 r2 = texel * mix(7.0, 24.0, u_bloom);
       vec2 streak = vec2(texel.x * mix(12.0, 40.0, u_bloom), 0.0);
 
-      bloomAccum += sampleBloomTap(sUvG + vec2( r1.x,  0.0));
-      bloomAccum += sampleBloomTap(sUvG + vec2(-r1.x,  0.0));
-      bloomAccum += sampleBloomTap(sUvG + vec2( 0.0,  r1.y));
-      bloomAccum += sampleBloomTap(sUvG + vec2( 0.0, -r1.y));
+      bloomAccum += sampleBloomTap(uvG + vec2( r1.x,  0.0));
+      bloomAccum += sampleBloomTap(uvG + vec2(-r1.x,  0.0));
+      bloomAccum += sampleBloomTap(uvG + vec2( 0.0,  r1.y));
+      bloomAccum += sampleBloomTap(uvG + vec2( 0.0, -r1.y));
 
-      bloomAccum += sampleBloomTap(sUvG + vec2( r2.x,  r2.y)) * 0.8;
-      bloomAccum += sampleBloomTap(sUvG + vec2(-r2.x,  r2.y)) * 0.8;
-      bloomAccum += sampleBloomTap(sUvG + vec2( r2.x, -r2.y)) * 0.8;
-      bloomAccum += sampleBloomTap(sUvG + vec2(-r2.x, -r2.y)) * 0.8;
+      bloomAccum += sampleBloomTap(uvG + vec2( r2.x,  r2.y)) * 0.8;
+      bloomAccum += sampleBloomTap(uvG + vec2(-r2.x,  r2.y)) * 0.8;
+      bloomAccum += sampleBloomTap(uvG + vec2( r2.x, -r2.y)) * 0.8;
+      bloomAccum += sampleBloomTap(uvG + vec2(-r2.x, -r2.y)) * 0.8;
 
-      bloomAccum += sampleBloomTap(sUvG + streak) * 1.1;
-      bloomAccum += sampleBloomTap(sUvG - streak) * 1.1;
-      bloomAccum += sampleBloomTap(sUvG + streak * 2.0) * 0.6;
-      bloomAccum += sampleBloomTap(sUvG - streak * 2.0) * 0.6;
+      bloomAccum += sampleBloomTap(uvG + streak) * 1.1;
+      bloomAccum += sampleBloomTap(uvG - streak) * 1.1;
+      bloomAccum += sampleBloomTap(uvG + streak * 2.0) * 0.6;
+      bloomAccum += sampleBloomTap(uvG - streak * 2.0) * 0.6;
 
       bloomAccum /= 9.6;
     }
@@ -235,27 +212,19 @@ const FRAGMENT_SHADER_SOURCE = `
     float scanline = sin(v_texCoord.y * 640.0 * 3.14159) * (0.015 + u_grain * 0.02);
     nightshotColor -= scanline;
 
-    // Vinheta óptica suave dentro do barril da lente adaptada
-    float opticalVignette = 1.0 - smoothstep(barrelRadius * 0.62, barrelRadius, r);
-    nightshotColor *= mix(0.28, 1.0, opticalVignette);
-    nightshotColor *= barrelMask;
+    float vignette = 1.0 - smoothstep(lensRadius * 0.55, lensRadius, r);
+    nightshotColor *= mix(0.25, 1.0, vignette);
 
-    // =========================================================
-    // 3. LEVE REFLEXO DE VIDRO NO ANEL INTERNO DA LENTE ADAPTADA
-    // =========================================================
-    if (u_fisheye > 0.12) {
-      float rimOuter = 1.0 - smoothstep(barrelRadius - 0.012, barrelRadius + 0.002, r);
-      float rimInner = smoothstep(barrelRadius - 0.055, barrelRadius - 0.014, r);
-      float glassRing = rimOuter * rimInner;
+    // Reflexo sutil no aro do círculo da lente (como antes)
+    if (u_fisheye > 0.15) {
+      float rimBand = smoothstep(lensRadius - 0.045, lensRadius - 0.008, r) *
+                      (1.0 - smoothstep(lensRadius - 0.008, lensRadius, r));
+      float lightAngle = dot(normalize(circleCoord + 0.001), normalize(vec2(-0.7, 0.7)));
+      float glassFlare = pow(max(lightAngle, 0.0), 3.0) * rimBand * 0.45 * u_fisheye;
+      float innerRim = rimBand * 0.12 * u_fisheye;
 
-      // Reflexo direcional sutil no vidro curvo (canto superior esquerdo e oposto suave)
-      vec2 normCircle = circleCoord / max(r, 0.0001);
-      float primaryGlint = pow(max(dot(normCircle, normalize(vec2(-0.65, 0.76))), 0.0), 4.0);
-      float secondaryGlint = pow(max(dot(normCircle, normalize(vec2(0.65, -0.76))), 0.0), 6.0) * 0.35;
-
-      float ringSheen = (0.07 + primaryGlint * 0.34 + secondaryGlint * 0.20) * glassRing * u_fisheye;
-      vec3 glassTint = mix(vec3(0.68, 0.78, 0.74), vec3(0.22, 0.92, 0.42), u_nightLevel);
-      nightshotColor += glassTint * ringSheen;
+      vec3 rimTint = mix(vec3(0.6, 0.7, 0.65), vec3(0.15, 0.85, 0.35), u_nightLevel);
+      nightshotColor += rimTint * (glassFlare + innerRim);
     }
 
     gl_FragColor = vec4(clamp(nightshotColor, 0.0, 1.0), 1.0);

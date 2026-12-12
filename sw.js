@@ -1,10 +1,10 @@
-const CACHE_NAME = 'nightshot-2000-v2-9-opt';
+const CACHE_NAME = 'nightshot-2000-v2-10';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=29',
-  './app.js?v=29',
-  './shaders.js?v=29',
+  './style.css?v=210',
+  './app.js?v=210',
+  './shaders.js?v=210',
   './manifest.json'
 ];
 
@@ -21,7 +21,6 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Network-first para garantir que atualizações de código/shader entrem na hora
 self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
