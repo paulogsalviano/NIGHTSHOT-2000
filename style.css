@@ -28,25 +28,28 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* Coluna principal vertical com barras laterais nas bordas esquerda/direita */
 .handycam-chassis {
   width: 100%;
-  max-width: 600px;
+  max-width: 440px;
   height: 100%;
-  background: #090b09;
+  background: #0c0e0c;
+  border-left: 2px solid #1d221d;
+  border-right: 2px solid #1d221d;
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: space-between;
   overflow: hidden;
 }
 
-/* Visor expandido da borda superior até o topo do painel de botões */
+/* Pré-visualização ocupando da borda superior até o fim do painel de botões, mantendo barras laterais */
 .viewfinder-container {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
   background: #000;
-  border-bottom: 2px solid #2b302b;
+  border-bottom: 2px solid var(--border-metal);
   overflow: hidden;
 }
 
@@ -177,7 +180,7 @@ body {
   margin-bottom: 14px;
 }
 
-/* Painel de Controles Compacto na Base */
+/* Painel de Controles até o fim inferior */
 .control-deck {
   background: linear-gradient(180deg, #161a16 0%, #0d0f0d 100%);
   padding: 7px 8px;
@@ -276,14 +279,14 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .photo-btn {
-  flex: 0.9;
+  flex: 0.85;
   border-color: #4a6b4a;
   background: #1a261a;
   font-size: 11px;
 }
 
 .rec-btn {
-  flex: 1.25;
+  flex: 1.15;
   color: #ff6b6b;
   border-color: #5c2828;
   display: flex;
@@ -317,6 +320,15 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   align-items: center;
   justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.clear-btn {
+  flex: 0.45;
+  background: #221616;
+  border-color: #5c2828;
+  color: #ff8a8a;
+  font-size: 10px;
 }
 
 .hidden {

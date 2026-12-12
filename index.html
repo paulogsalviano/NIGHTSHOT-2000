@@ -6,13 +6,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.4</title>
+  <title>NIGHTSHOT 2000 // V2.5</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="handycam-chassis">
-    <!-- Visor LCD expandido do topo da tela até o painel de botões -->
+    <!-- Pré-visualização vertical 9:16 com barras laterais, indo até o fim do painel de botões -->
     <div class="viewfinder-container">
       <canvas id="gl-canvas" width="720" height="1280"></canvas>
 
@@ -117,7 +117,7 @@
         <button id="btn-flip" class="hw-btn" title="Alternar Câmera">CAM FLIP</button>
       </div>
 
-      <!-- Linha 3: Transporte (FOTO + REC + SAVE) -->
+      <!-- Linha 3: Transporte (FOTO + REC + SAVE ALL + CLEAR) -->
       <div class="buttons-rack">
         <button id="btn-photo" class="hw-btn photo-btn" title="Capturar Foto">
           [◎] PHOTO
@@ -126,7 +126,12 @@
           <span class="rec-dot"></span>
           <span id="btn-rec-label">REC</span>
         </button>
-        <a id="btn-download" class="hw-btn download-btn hidden" download="NIGHTSHOT_2000.mp4">SAVE</a>
+        <button id="btn-save-all" class="hw-btn download-btn hidden" title="Salvar todos os arquivos armazenados">
+          SAVE (0)
+        </button>
+        <button id="btn-clear-bin" class="hw-btn clear-btn hidden" title="Limpar arquivos armazenados">
+          CLR
+        </button>
       </div>
     </div>
   </div>

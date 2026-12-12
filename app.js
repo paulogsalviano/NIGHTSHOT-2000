@@ -12,7 +12,8 @@ const btnFlip = document.getElementById('btn-flip');
 const btnPhoto = document.getElementById('btn-photo');
 const btnRec = document.getElementById('btn-rec');
 const btnRecLabel = document.getElementById('btn-rec-label');
-const btnDownload = document.getElementById('btn-download');
+const btnSaveAll = document.getElementById('btn-save-all');
+const btnClearBin = document.getElementById('btn-clear-bin');
 
 // Sliders & Readouts
 const fisheyeSlider = document.getElementById('fisheye-slider');
@@ -44,12 +45,13 @@ let recordedChunks = [];
 let isRecording = false;
 let recStartTime = 0;
 let startTime = performance.now();
-let lastDownloadUrl = null;
 let renderLoopRunning = false;
 let wakeLock = null;
 let sharedAudioCtx = null;
 
-// Tabela de Resoluções Verticais 9:16
+// Armazenamento de múltiplos arquivos capturados na sessão (fotos + vídeos)
+const capturedItems = []; // { filename, blob, url }
+
 const RESOLUTIONS = {
   '360':  { width: 360,  height: 640,  label: '360P',   bitrate: 1800000 },
   '480':  { width: 480,  height: 854,  label: '480P',   bitrate: 3000000 },
@@ -69,7 +71,58 @@ const params = {
 };
 
 // ==========================================
-// 1. SCREEN WAKE LOCK (Mantém a tela acesa)
+// 1. ARMAZENAMENTO DE MÚLTIPLOS ARQUIVOS & SALVAR TUDO
+// ==========================================
+function updateBatchButtons() {
+  const count = capturedItems.length;
+  if (count > 0) {
+    btnSaveAll.textContent = `SAVE (${count})`;
+    btnSaveAll.classList.remove('hidden');
+    btnClearBin.classList.remove('hidden');
+  } else {
+    btnSaveAll.classList.add('hidden');
+    btnClearBin.classList.add('hidden');
+  }
+}
+
+function storeCapturedBlob(blob, filename) {
+  if (!blob) return;
+  const url = URL.createObjectURL(blob);
+  capturedItems.push({ filename, blob, url });
+  updateBatchButtons();
+}
+
+function clearCapturedItems() {
+  while (capturedItems.length > 0) {
+    const item = capturedItems.pop();
+    if (item.url) URL.revokeObjectURL(item.url);
+  }
+  updateBatchButtons();
+}
+
+// Dispara o download de todos os arquivos armazenados em sequência rápida
+async function saveAllCapturedItems() {
+  if (capturedItems.length === 0) return;
+
+  for (let i = 0; i < capturedItems.length; i++) {
+    const item = capturedItems[i];
+    const link = document.createElement('a');
+    link.href = item.url;
+    link.download = item.filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    // Pequena pausa para o navegador/iOS processar cada arquivo sem engolir o próximo
+    await new Promise(resolve => setTimeout(resolve, 350));
+  }
+
+  await ensureVideoPlaying();
+}
+
+// ==========================================
+// 2. SCREEN WAKE LOCK
 // ==========================================
 async function requestScreenWakeLock() {
   if ('wakeLock' in navigator) {
@@ -95,7 +148,7 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 // ==========================================
-// 2. INICIALIZAÇÃO WEBGL
+// 3. INICIALIZAÇÃO WEBGL
 // ==========================================
 function createShader(gl, type, source) {
   const shader = gl.createShader(type);
@@ -156,7 +209,7 @@ const uNightLevel = gl.getUniformLocation(program, 'u_nightLevel');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
 
 // ==========================================
-// 3. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
+// 4. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
 // ==========================================
 async function ensureVideoPlaying() {
   if (!currentStream) return;
@@ -281,7 +334,6 @@ function render() {
   requestAnimationFrame(render);
 }
 
-// Formata tempo de gravação (MM:SS) para o botão REC e (HH:MM:SS:FF) para a HUD
 function updateTimecode() {
   const elapsed = isRecording ? (performance.now() - recStartTime) : 0;
   const totalSeconds = Math.floor(elapsed / 1000);
@@ -324,7 +376,7 @@ function playShutterSound() {
 }
 
 // ==========================================
-// 4. FOTO SEM CONGELAR O VISOR
+// 5. CAPTURA DE FOTO E VÍDEO PARA A FILA
 // ==========================================
 function capturePhoto() {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
@@ -339,26 +391,15 @@ function capturePhoto() {
 
   canvas.toBlob(async (blob) => {
     if (!blob) return;
-    if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
-    lastDownloadUrl = URL.createObjectURL(blob);
-
     const filename = `NIGHTSHOT_2000_PHOTO_${target.label}_${Date.now()}.jpg`;
-    btnDownload.href = lastDownloadUrl;
-    btnDownload.download = filename;
-    btnDownload.textContent = 'SAVE PHOTO';
-    btnDownload.classList.remove('hidden');
-
+    storeCapturedBlob(blob, filename);
     await ensureVideoPlaying();
   }, 'image/jpeg', 0.94);
 }
 
-// ==========================================
-// 5. GRAVAÇÃO DE VÍDEO COM TEMPO NO BOTÃO REC
-// ==========================================
 function toggleRecording() {
   if (!isRecording) {
     recordedChunks = [];
-    btnDownload.classList.add('hidden');
     resSelect.disabled = true;
 
     const target = RESOLUTIONS[currentResKey];
@@ -394,13 +435,8 @@ function toggleRecording() {
 
       const ext = selectedMime.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(recordedChunks, { type: selectedMime || 'video/mp4' });
-      if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
-      lastDownloadUrl = URL.createObjectURL(blob);
-
-      btnDownload.href = lastDownloadUrl;
-      btnDownload.download = `NIGHTSHOT_2000_VIDEO_${target.label}_${Date.now()}.${ext}`;
-      btnDownload.textContent = 'SAVE TAPE';
-      btnDownload.classList.remove('hidden');
+      const filename = `NIGHTSHOT_2000_VIDEO_${target.label}_${Date.now()}.${ext}`;
+      storeCapturedBlob(blob, filename);
       resSelect.disabled = false;
 
       await ensureVideoPlaying();
@@ -462,12 +498,8 @@ btnFlip.addEventListener('click', async () => {
 
 btnPhoto.addEventListener('click', capturePhoto);
 btnRec.addEventListener('click', toggleRecording);
-
-btnDownload.addEventListener('click', () => {
-  setTimeout(() => {
-    ensureVideoPlaying();
-  }, 400);
-});
+btnSaveAll.addEventListener('click', saveAllCapturedItems);
+btnClearBin.addEventListener('click', clearCapturedItems);
 
 fisheyeSlider.addEventListener('input', (e) => {
   params.fisheye = parseFloat(e.target.value);
