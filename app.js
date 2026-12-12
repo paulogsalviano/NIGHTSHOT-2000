@@ -26,11 +26,15 @@ const fisheyeSlider = document.getElementById('fisheye-slider');
 const caSlider = document.getElementById('ca-slider');
 const grainSlider = document.getElementById('grain-slider');
 const nightSlider = document.getElementById('night-slider');
+const bloomSlider = document.getElementById('bloom-slider');
+const glitchSlider = document.getElementById('glitch-slider');
 
 const valFisheye = document.getElementById('val-fisheye');
 const valCa = document.getElementById('val-ca');
 const valGrain = document.getElementById('val-grain');
 const valNight = document.getElementById('val-night');
+const valBloom = document.getElementById('val-bloom');
+const valGlitch = document.getElementById('val-glitch');
 
 // HUD
 const recIndicator = document.getElementById('rec-indicator');
@@ -41,6 +45,7 @@ const hudFlashState = document.getElementById('hud-flash-state');
 const hudFisheyeVal = document.getElementById('hud-fisheye-val');
 const hudCaVal = document.getElementById('hud-ca-val');
 const hudGrainVal = document.getElementById('hud-grain-val');
+const hudBloomVal = document.getElementById('hud-bloom-val');
 const hudDate = document.getElementById('hud-date');
 
 let currentStream = null;
@@ -56,7 +61,7 @@ let wakeLock = null;
 let sharedAudioCtx = null;
 
 // Armazenamento de mídias capturadas na sessão
-const capturedItems = []; // { id, type, filename, blob, url, thumbUrl, dateStr, timeStr, sizeStr }
+const capturedItems = []; // { id, type, filename, blob, url, dateStr, timeStr, sizeStr }
 
 const RESOLUTIONS = {
   '360':  { width: 360,  height: 640,  label: '360P',   bitrate: 1800000 },
@@ -66,18 +71,132 @@ const RESOLUTIONS = {
   '2160': { width: 2160, height: 3840, label: '4K UHD', bitrate: 22000000 }
 };
 
-let currentResKey = '720';
+// ==========================================
+// 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
+// ==========================================
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v1';
+
+const DEFAULT_SETTINGS = {
+  fisheye: 0.65,
+  chromatic: 0.25,
+  grain: 0.45,
+  nightLevel: 0.85,
+  bloom: 0.60,
+  glitchAmount: 0.40,
+  resKey: '720'
+};
+
+function loadSavedSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw);
+    return {
+      fisheye: typeof parsed.fisheye === 'number' ? parsed.fisheye : DEFAULT_SETTINGS.fisheye,
+      chromatic: typeof parsed.chromatic === 'number' ? parsed.chromatic : DEFAULT_SETTINGS.chromatic,
+      grain: typeof parsed.grain === 'number' ? parsed.grain : DEFAULT_SETTINGS.grain,
+      nightLevel: typeof parsed.nightLevel === 'number' ? parsed.nightLevel : DEFAULT_SETTINGS.nightLevel,
+      bloom: typeof parsed.bloom === 'number' ? parsed.bloom : DEFAULT_SETTINGS.bloom,
+      glitchAmount: typeof parsed.glitchAmount === 'number' ? parsed.glitchAmount : DEFAULT_SETTINGS.glitchAmount,
+      resKey: parsed.resKey && RESOLUTIONS[parsed.resKey] ? parsed.resKey : DEFAULT_SETTINGS.resKey
+    };
+  } catch (e) {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({
+      fisheye: params.fisheye,
+      chromatic: params.chromatic,
+      grain: params.grain,
+      nightLevel: params.nightLevel,
+      bloom: params.bloom,
+      glitchAmount: params.glitchAmount,
+      resKey: currentResKey
+    }));
+  } catch (e) {}
+}
+
+const savedSettings = loadSavedSettings();
+let currentResKey = savedSettings.resKey;
 
 const params = {
-  fisheye: parseFloat(fisheyeSlider.value),
-  chromatic: parseFloat(caSlider.value),
-  grain: parseFloat(grainSlider.value),
-  nightLevel: parseFloat(nightSlider.value),
+  fisheye: savedSettings.fisheye,
+  chromatic: savedSettings.chromatic,
+  grain: savedSettings.grain,
+  nightLevel: savedSettings.nightLevel,
+  bloom: savedSettings.bloom,
+  glitchAmount: savedSettings.glitchAmount,
   mirror: 0.0
 };
 
+function syncControlsFromParams() {
+  fisheyeSlider.value = params.fisheye;
+  caSlider.value = params.chromatic;
+  grainSlider.value = params.grain;
+  nightSlider.value = params.nightLevel;
+  bloomSlider.value = params.bloom;
+  glitchSlider.value = params.glitchAmount;
+  resSelect.value = currentResKey;
+
+  valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
+  valCa.textContent = `${Math.round(params.chromatic * 100)}%`;
+  valGrain.textContent = `${Math.round(params.grain * 100)}%`;
+  valNight.textContent = `${Math.round(params.nightLevel * 100)}%`;
+  valBloom.textContent = `${Math.round(params.bloom * 100)}%`;
+  valGlitch.textContent = `${Math.round(params.glitchAmount * 100)}%`;
+
+  hudFisheyeVal.textContent = `LENS:${params.fisheye.toFixed(2)}`;
+  hudCaVal.textContent = `CA:${params.chromatic.toFixed(2)}`;
+  hudGrainVal.textContent = `GRN:${params.grain.toFixed(2)}`;
+  hudBloomVal.textContent = `BLM:${params.bloom.toFixed(2)}`;
+}
+
+syncControlsFromParams();
+
 // ==========================================
-// 1. FORMATAÇÃO DE DATA, HORA E TAMANHO
+// 2. MOTOR DE GLITCH ALEATÓRIO INTERMITENTE
+// ==========================================
+const glitchState = {
+  isBursting: false,
+  burstEndTime: 0,
+  nextBurstTime: performance.now() + 2600,
+  seed: Math.random() * 100
+};
+
+function updateGlitchState(nowMs) {
+  if (params.glitchAmount <= 0.01) {
+    glitchState.isBursting = false;
+    return 0.0;
+  }
+
+  if (glitchState.isBursting) {
+    if (nowMs >= glitchState.burstEndTime) {
+      glitchState.isBursting = false;
+      // Intervalo aleatório entre rajadas (mais curto se o slider estiver alto, entre ~1.5s e ~7.5s)
+      const minGap = 1400 + (1.0 - params.glitchAmount) * 2600;
+      const randomGap = Math.random() * (2800 + (1.0 - params.glitchAmount) * 4200);
+      glitchState.nextBurstTime = nowMs + minGap + randomGap;
+      return 0.0;
+    }
+    return params.glitchAmount;
+  } else {
+    if (nowMs >= glitchState.nextBurstTime) {
+      glitchState.isBursting = true;
+      glitchState.seed = Math.random() * 100.0;
+      // Duração curta de falha analógica: 120ms a 420ms
+      const burstDuration = 120 + Math.random() * (180 + params.glitchAmount * 160);
+      glitchState.burstEndTime = nowMs + burstDuration;
+      return params.glitchAmount;
+    }
+    return 0.0;
+  }
+}
+
+// ==========================================
+// 3. FORMATAÇÃO DE DATA, HORA E TAMANHO
 // ==========================================
 function formatDateAndTime(dateObj) {
   const day = String(dateObj.getDate()).padStart(2, '0');
@@ -104,7 +223,7 @@ function formatFileSize(bytes) {
 }
 
 // ==========================================
-// 2. LISTA DE MÍDIAS & BOTÃO SAVE (N)
+// 4. LISTA DE MÍDIAS & BOTÃO SAVE (N)
 // ==========================================
 function updateSaveButtonCounter() {
   const count = capturedItems.length;
@@ -128,7 +247,6 @@ function renderMediaList() {
     return;
   }
 
-  // Exibe da captura mais recente para a mais antiga
   for (let i = capturedItems.length - 1; i >= 0; i--) {
     const item = capturedItems[i];
 
@@ -246,7 +364,7 @@ function clearAllCapturedMedia() {
 }
 
 // ==========================================
-// 3. SCREEN WAKE LOCK
+// 5. SCREEN WAKE LOCK
 // ==========================================
 async function requestScreenWakeLock() {
   if ('wakeLock' in navigator) {
@@ -272,7 +390,7 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 // ==========================================
-// 4. INICIALIZAÇÃO WEBGL
+// 6. INICIALIZAÇÃO WEBGL
 // ==========================================
 function createShader(gl, type, source) {
   const shader = gl.createShader(type);
@@ -330,10 +448,13 @@ const uFisheye = gl.getUniformLocation(program, 'u_fisheye');
 const uChromatic = gl.getUniformLocation(program, 'u_chromatic');
 const uGrain = gl.getUniformLocation(program, 'u_grain');
 const uNightLevel = gl.getUniformLocation(program, 'u_nightLevel');
+const uBloom = gl.getUniformLocation(program, 'u_bloom');
+const uGlitchActive = gl.getUniformLocation(program, 'u_glitchActive');
+const uGlitchSeed = gl.getUniformLocation(program, 'u_glitchSeed');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
 
 // ==========================================
-// 5. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
+// 7. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
 // ==========================================
 async function ensureVideoPlaying() {
   if (!currentStream) return;
@@ -432,17 +553,23 @@ async function startCamera() {
 
 function drawFrame() {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
+    const nowMs = performance.now();
+    const activeGlitch = updateGlitchState(nowMs);
+
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
 
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(uResolution, canvas.width, canvas.height);
     gl.uniform2f(uVideoRes, video.videoWidth || canvas.width, video.videoHeight || canvas.height);
-    gl.uniform1f(uTime, (performance.now() - startTime) * 0.001);
+    gl.uniform1f(uTime, (nowMs - startTime) * 0.001);
     gl.uniform1f(uFisheye, params.fisheye);
     gl.uniform1f(uChromatic, params.chromatic);
     gl.uniform1f(uGrain, params.grain);
     gl.uniform1f(uNightLevel, params.nightLevel);
+    gl.uniform1f(uBloom, params.bloom);
+    gl.uniform1f(uGlitchActive, activeGlitch);
+    gl.uniform1f(uGlitchSeed, glitchState.seed);
     gl.uniform1f(uMirror, params.mirror);
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -500,7 +627,7 @@ function playShutterSound() {
 }
 
 // ==========================================
-// 6. CAPTURA DE FOTO E VÍDEO
+// 8. CAPTURA DE FOTO E VÍDEO
 // ==========================================
 function capturePhoto() {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
@@ -584,7 +711,7 @@ function toggleRecording() {
 }
 
 // ==========================================
-// 7. EVENTOS DOS CONTROLES
+// 9. EVENTOS DOS CONTROLES (COM AUTO-SAVE)
 // ==========================================
 btnPower.addEventListener('click', async () => {
   await startCamera();
@@ -611,6 +738,7 @@ btnFlash.addEventListener('click', async () => {
 resSelect.addEventListener('change', async (e) => {
   if (isRecording) return;
   currentResKey = e.target.value;
+  saveSettings();
   await startCamera();
 });
 
@@ -636,23 +764,40 @@ fisheyeSlider.addEventListener('input', (e) => {
   params.fisheye = parseFloat(e.target.value);
   valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
   hudFisheyeVal.textContent = `LENS:${params.fisheye.toFixed(2)}`;
+  saveSettings();
 });
 
 caSlider.addEventListener('input', (e) => {
   params.chromatic = parseFloat(e.target.value);
   valCa.textContent = `${Math.round(params.chromatic * 100)}%`;
   hudCaVal.textContent = `CA:${params.chromatic.toFixed(2)}`;
+  saveSettings();
 });
 
 grainSlider.addEventListener('input', (e) => {
   params.grain = parseFloat(e.target.value);
   valGrain.textContent = `${Math.round(params.grain * 100)}%`;
   hudGrainVal.textContent = `GRN:${params.grain.toFixed(2)}`;
+  saveSettings();
 });
 
 nightSlider.addEventListener('input', (e) => {
   params.nightLevel = parseFloat(e.target.value);
   valNight.textContent = `${Math.round(params.nightLevel * 100)}%`;
+  saveSettings();
+});
+
+bloomSlider.addEventListener('input', (e) => {
+  params.bloom = parseFloat(e.target.value);
+  valBloom.textContent = `${Math.round(params.bloom * 100)}%`;
+  hudBloomVal.textContent = `BLM:${params.bloom.toFixed(2)}`;
+  saveSettings();
+});
+
+glitchSlider.addEventListener('input', (e) => {
+  params.glitchAmount = parseFloat(e.target.value);
+  valGlitch.textContent = `${Math.round(params.glitchAmount * 100)}%`;
+  saveSettings();
 });
 
 const now = new Date();

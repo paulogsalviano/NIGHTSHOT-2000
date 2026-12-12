@@ -12,13 +12,16 @@ const FRAGMENT_SHADER_SOURCE = `
   precision highp float;
 
   uniform sampler2D u_image;
-  uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280 ou 2160x3840)
-  uniform vec2 u_videoRes;       // Resolução real do sensor da câmera do iPhone
-  uniform float u_time;          // Tempo para ruído/grão
+  uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280)
+  uniform vec2 u_videoRes;       // Resolução real do sensor da câmera
+  uniform float u_time;          // Tempo contínuo
   uniform float u_fisheye;       // 0.0 a 1.0 (intensidade da lente)
   uniform float u_chromatic;     // 0.0 a 1.0 (aberração cromática)
   uniform float u_grain;         // 0.0 a 1.0 (intensidade da granulação)
-  uniform float u_nightLevel;    // 0.0 a 1.0 (intensidade/saturação do fósforo verde NightShot)
+  uniform float u_nightLevel;    // 0.0 a 1.0 (intensidade do fósforo verde NightShot)
+  uniform float u_bloom;         // 0.0 a 1.0 (CCD Bloom / estouro de luz analógico)
+  uniform float u_glitchActive;  // 0.0 a 1.0 (rajada intermitente de glitch de fita MiniDV)
+  uniform float u_glitchSeed;    // Semente aleatória da rajada atual
   uniform float u_mirror;        // 1.0 = câmera frontal, 0.0 = traseira
 
   varying vec2 v_texCoord;
@@ -27,6 +30,10 @@ const FRAGMENT_SHADER_SOURCE = `
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
+  }
+
+  float hash1(float n) {
+    return fract(sin(n) * 43758.5453123);
   }
 
   vec2 getAspectCorrectedUV(vec2 uv) {
@@ -60,6 +67,15 @@ const FRAGMENT_SHADER_SOURCE = `
     return vec2(cos(theta), sin(theta)) * distortedR;
   }
 
+  // Amostra luminância com brilho alto para alimentar o CCD Bloom analógico
+  vec3 sampleBloomTap(vec2 uv) {
+    vec3 s = texture2D(u_image, clamp(uv, 0.001, 0.999)).rgb;
+    float l = dot(s, vec3(0.35, 0.50, 0.15));
+    // Limiar suave para reflexos, lâmpadas e pontos especulares estourarem
+    float knee = smoothstep(0.52, 0.95, l);
+    return s * knee * knee;
+  }
+
   void main() {
     float aspect = u_resolution.x / u_resolution.y;
 
@@ -79,35 +95,116 @@ const FRAGMENT_SHADER_SOURCE = `
       return;
     }
 
-    float caAmount = u_chromatic * 0.018 * (r * r);
+    // =========================================================
+    // 1. GLITCH ALEATÓRIO INTERMITENTE (MiniDV / Cabeçote Sujo)
+    // =========================================================
+    float glitchShiftX = 0.0;
+    float glitchRollY = 0.0;
+    float glitchBurstBand = 0.0;
+    float glitchExtraCA = 0.0;
+
+    if (u_glitchActive > 0.001) {
+      float tStep = floor(u_time * 24.0);
+      // Faixas horizontais de tracking MiniDV
+      float bandIndex = floor(finalUV.y * 18.0);
+      float bandRand = hash(vec2(bandIndex, tStep + u_glitchSeed));
+      float fineBand = hash(vec2(floor(finalUV.y * 72.0), tStep * 1.7 + u_glitchSeed));
+
+      if (bandRand > 0.72) {
+        glitchShiftX += (bandRand - 0.85) * 0.24 * u_glitchActive;
+        glitchBurstBand = 1.0;
+      }
+      if (fineBand > 0.86) {
+        glitchShiftX -= (fineBand - 0.86) * 0.35 * u_glitchActive;
+        glitchBurstBand = max(glitchBurstBand, 0.75);
+      }
+
+      // Pequeno salto vertical de sincronismo (V-Hold)
+      float vJitter = hash1(tStep + u_glitchSeed * 13.0);
+      if (vJitter > 0.65) {
+        glitchRollY = (vJitter - 0.82) * 0.045 * u_glitchActive;
+      }
+
+      // Separação RGB extra durante o glitch
+      glitchExtraCA = 0.022 * u_glitchActive * (0.4 + glitchBurstBand);
+    }
+
+    vec2 glitchedUV = vec2(fract(finalUV.x + glitchShiftX + 1.0), clamp(finalUV.y + glitchRollY, 0.002, 0.998));
+
+    // Aberração cromática óptica + surto de glitch
+    float caAmount = u_chromatic * 0.018 * (r * r) + glitchExtraCA;
     vec2 dir = normalize(warpedNorm + vec2(0.0001));
 
-    vec2 uvR = getAspectCorrectedUV(finalUV + dir * caAmount);
-    vec2 uvG = getAspectCorrectedUV(finalUV);
-    vec2 uvB = getAspectCorrectedUV(finalUV - dir * caAmount);
+    vec2 uvR = getAspectCorrectedUV(glitchedUV + dir * caAmount);
+    vec2 uvG = getAspectCorrectedUV(glitchedUV);
+    vec2 uvB = getAspectCorrectedUV(glitchedUV - dir * caAmount);
 
     float colR = texture2D(u_image, clamp(uvR, 0.001, 0.999)).r;
     float colG = texture2D(u_image, clamp(uvG, 0.001, 0.999)).g;
     float colB = texture2D(u_image, clamp(uvB, 0.001, 0.999)).b;
 
-    float lumR = dot(vec3(colR, colG, colB), vec3(0.45, 0.45, 0.10));
-    float lumG = dot(vec3(colG, colR, colB), vec3(0.55, 0.35, 0.10));
-    float lumB = dot(vec3(colB, colG, colR), vec3(0.35, 0.50, 0.15));
+    // =========================================================
+    // 2. CCD BLOOM ANALÓGICO (Estouro de luzes, reflexos e smear)
+    // =========================================================
+    vec3 bloomAccum = vec3(0.0);
+    if (u_bloom > 0.005) {
+      vec2 texel = 1.0 / max(u_videoRes, vec2(360.0, 640.0));
+      // Halo radial + espalhamento horizontal típico de sensor CCD antigo
+      vec2 r1 = texel * mix(3.0, 11.0, u_bloom);
+      vec2 r2 = texel * mix(7.0, 24.0, u_bloom);
+      vec2 streak = vec2(texel.x * mix(12.0, 42.0, u_bloom), 0.0);
+
+      bloomAccum += sampleBloomTap(uvG + vec2( r1.x,  0.0));
+      bloomAccum += sampleBloomTap(uvG + vec2(-r1.x,  0.0));
+      bloomAccum += sampleBloomTap(uvG + vec2( 0.0,  r1.y));
+      bloomAccum += sampleBloomTap(uvG + vec2( 0.0, -r1.y));
+
+      bloomAccum += sampleBloomTap(uvG + vec2( r2.x,  r2.y)) * 0.8;
+      bloomAccum += sampleBloomTap(uvG + vec2(-r2.x,  r2.y)) * 0.8;
+      bloomAccum += sampleBloomTap(uvG + vec2( r2.x, -r2.y)) * 0.8;
+      bloomAccum += sampleBloomTap(uvG + vec2(-r2.x, -r2.y)) * 0.8;
+
+      // Reflexo anamórfico/CCD horizontal nas altas luzes
+      bloomAccum += sampleBloomTap(uvG + streak) * 1.15;
+      bloomAccum += sampleBloomTap(uvG - streak) * 1.15;
+      bloomAccum += sampleBloomTap(uvG + streak * 2.0) * 0.65;
+      bloomAccum += sampleBloomTap(uvG - streak * 2.0) * 0.65;
+
+      bloomAccum /= 9.8;
+    }
+
+    vec3 rawRGB = vec3(colR, colG, colB) + bloomAccum * (u_bloom * 2.35);
+
+    float lumR = dot(rawRGB, vec3(0.45, 0.45, 0.10));
+    float lumG = dot(rawRGB.gbr, vec3(0.55, 0.35, 0.10));
+    float lumB = dot(rawRGB.bgr, vec3(0.35, 0.50, 0.15));
 
     float nightGain = mix(1.05, 1.38, u_nightLevel);
     vec3 lumVec = vec3(lumR, lumG, lumB);
     lumVec = pow(clamp(lumVec * nightGain, 0.0, 1.0), vec3(mix(0.95, 0.80, u_nightLevel)));
-    lumVec = smoothstep(0.03, 0.96, lumVec);
+    lumVec = smoothstep(0.03, 0.94, lumVec);
 
     float baseMono = lumVec.g;
     vec3 neutralIR = vec3(baseMono * 0.92, baseMono * 0.96, baseMono * 0.94);
 
     vec3 greenPhosphor;
     greenPhosphor.r = lumVec.r * 0.06 + (lumVec.r - lumVec.g) * 0.40;
-    greenPhosphor.g = lumVec.g * 1.12;
+    greenPhosphor.g = lumVec.g * 1.14;
     greenPhosphor.b = lumVec.b * 0.14 + (lumVec.b - lumVec.g) * 0.50;
 
     vec3 nightshotColor = mix(neutralIR, greenPhosphor, u_nightLevel);
+
+    // Estouro especular branco-esverdeado nos pontos mais intensos do CCD Bloom
+    float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 2.6, 0.0, 1.0);
+    vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
+    nightshotColor = mix(nightshotColor, blownHighlight, bloomCore * 0.78);
+
+    // Ruído branco de fita nas faixas em que o glitch estoura
+    if (glitchBurstBand > 0.01) {
+      float tapeSnow = hash(vec2(floor(v_texCoord.x * 260.0), floor(v_texCoord.y * 480.0) + floor(u_time * 60.0)));
+      float snowMask = step(0.62, tapeSnow) * glitchBurstBand * u_glitchActive;
+      nightshotColor = mix(nightshotColor, vec3(0.85, 1.0, 0.88), snowMask * 0.75);
+    }
 
     vec2 grainGrid = floor(v_texCoord * vec2(360.0, 640.0));
     float grainNoise = hash(grainGrid + fract(u_time * 60.0) * 100.0) - 0.5;

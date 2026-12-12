@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nightshot-2000-v2-7';
+const CACHE_NAME = 'nightshot-2000-v2-8';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './shaders.js', './manifest.json'];
 
 self.addEventListener('install', (e) => {

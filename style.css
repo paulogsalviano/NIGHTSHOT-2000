@@ -40,16 +40,16 @@ body {
   flex-direction: column;
   justify-content: space-between;
   align-items: center;
-  padding: 8px;
-  gap: 8px;
+  padding: 6px 8px;
+  gap: 6px;
   overflow: hidden;
 }
 
-/* Tela de visualização reduzida e em 9:16 exato para corresponder fielmente à captura */
+/* Visor um pouco maior (61dvh) e exatamente 9:16 fiel à captura */
 .viewfinder-container {
   position: relative;
   height: 100%;
-  max-height: 54dvh;
+  max-height: 61dvh;
   aspect-ratio: 9 / 16;
   max-width: 100%;
   margin: 0 auto;
@@ -60,7 +60,6 @@ body {
   flex-shrink: 1;
 }
 
-/* object-fit: contain garante que você veja exatamente o enquadramento 9:16 do arquivo final */
 #gl-canvas {
   width: 100%;
   height: 100%;
@@ -103,7 +102,7 @@ body {
   justify-content: space-between;
   align-items: center;
   width: 100%;
-  font-size: clamp(8px, 2.2vw, 11px);
+  font-size: clamp(8px, 2.1vw, 11px);
   white-space: nowrap;
 }
 
@@ -127,14 +126,14 @@ body {
 .nightshot-tag {
   border: 1px solid var(--lcd-green);
   padding: 1px 3px;
-  font-size: 0.8em;
+  font-size: 0.78em;
   background: rgba(0, 30, 5, 0.5);
 }
 
 .battery-icon {
   border: 1px solid var(--lcd-green);
   padding: 1px 3px;
-  font-size: 0.8em;
+  font-size: 0.78em;
 }
 
 .hud-crosshair {
@@ -151,11 +150,11 @@ body {
   display: flex;
   flex-direction: row;
   gap: 4px;
-  font-size: 0.8em;
+  font-size: 0.76em;
 }
 
 .hud-date {
-  font-size: 0.8em;
+  font-size: 0.76em;
 }
 
 .start-screen {
@@ -188,29 +187,29 @@ body {
   margin-bottom: 12px;
 }
 
-/* Painel de Controles */
+/* Painel de Controles compactado para comportar os 6 sliders + botões */
 .control-deck {
   width: 100%;
   background: linear-gradient(180deg, #161a16 0%, #0d0f0d 100%);
   border: 1px solid #2c322c;
-  padding: 7px 8px;
+  padding: 6px 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   flex-shrink: 0;
 }
 
 .sliders-rack {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 5px 10px;
+  gap: 4px 10px;
 }
 
 .control-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  font-size: 10px;
+  gap: 1px;
+  font-size: 9.5px;
 }
 
 .label-row {
@@ -226,7 +225,7 @@ body {
 input[type="range"] {
   -webkit-appearance: none;
   width: 100%;
-  height: 5px;
+  height: 4px;
   background: #080a08;
   border: 1px solid #354235;
   outline: none;
@@ -234,8 +233,8 @@ input[type="range"] {
 
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
   background: var(--lcd-green);
   border: 1px solid #000;
   cursor: pointer;
@@ -257,7 +256,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: #1f241f;
   color: var(--lcd-green);
   border: 1px solid #3c473c;
-  padding: 8px 6px;
+  padding: 7px 6px;
   font-size: 11px;
   font-weight: bold;
   text-align: center;
