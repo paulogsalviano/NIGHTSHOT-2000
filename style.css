@@ -40,7 +40,7 @@ body {
   gap: 8px;
 }
 
-/* Container Vertical 9:16 ocupando a maior parte da tela do celular */
+/* Container Vertical 9:16 */
 .viewfinder-container {
   position: relative;
   height: 100%;
@@ -61,7 +61,6 @@ body {
   object-fit: cover;
 }
 
-/* Flash branco/verde rápido ao tirar foto */
 .shutter-flash {
   position: absolute;
   inset: 0;
@@ -77,7 +76,6 @@ body {
   transition: none;
 }
 
-/* HUD Retrô Sony Handycam Horizontal no topo e base do visor 9:16 */
 .hud-overlay {
   position: absolute;
   inset: 0;
@@ -149,7 +147,6 @@ body {
   font-size: 0.82em;
 }
 
-/* Tela de Boot */
 .start-screen {
   position: absolute;
   inset: 0;
@@ -180,7 +177,6 @@ body {
   margin-bottom: 14px;
 }
 
-/* Painel de Controles Físicos */
 .control-deck {
   background: #141714;
   border: 1px solid #2c322c;

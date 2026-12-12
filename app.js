@@ -28,6 +28,7 @@ const valNight = document.getElementById('val-night');
 const recIndicator = document.getElementById('rec-indicator');
 const timecodeEl = document.getElementById('timecode');
 const hudResLabel = document.getElementById('hud-res-label');
+const hudWakeStatus = document.getElementById('hud-wake-status');
 const hudFlashState = document.getElementById('hud-flash-state');
 const hudFisheyeVal = document.getElementById('hud-fisheye-val');
 const hudCaVal = document.getElementById('hud-ca-val');
@@ -35,7 +36,7 @@ const hudGrainVal = document.getElementById('hud-grain-val');
 const hudDate = document.getElementById('hud-date');
 
 let currentStream = null;
-let facingMode = 'environment'; // 'environment' (traseira) ou 'user' (frontal)
+let facingMode = 'environment';
 let torchOn = false;
 let mediaRecorder = null;
 let recordedChunks = [];
@@ -43,8 +44,11 @@ let isRecording = false;
 let recStartTime = 0;
 let startTime = performance.now();
 let lastDownloadUrl = null;
+let renderLoopRunning = false;
+let wakeLock = null;
+let sharedAudioCtx = null;
 
-// Tabela de Resoluções Verticais 9:16 (de 360p até 4K)
+// Tabela de Resoluções Verticais 9:16
 const RESOLUTIONS = {
   '360':  { width: 360,  height: 640,  label: '360P',   bitrate: 1800000 },
   '480':  { width: 480,  height: 854,  label: '480P',   bitrate: 3000000 },
@@ -55,7 +59,6 @@ const RESOLUTIONS = {
 
 let currentResKey = '720';
 
-// Estado dos parâmetros ópticos e do sensor
 const params = {
   fisheye: parseFloat(fisheyeSlider.value),
   chromatic: parseFloat(caSlider.value),
@@ -64,7 +67,37 @@ const params = {
   mirror: 0.0
 };
 
-// Inicialização WebGL
+// ==========================================
+// 1. SCREEN WAKE LOCK (Mantém a tela acesa)
+// ==========================================
+async function requestScreenWakeLock() {
+  if ('wakeLock' in navigator) {
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      hudWakeStatus.textContent = 'LCD:ON';
+      wakeLock.addEventListener('release', () => {
+        hudWakeStatus.textContent = 'LCD';
+      });
+    } catch (err) {
+      hudWakeStatus.textContent = 'LCD';
+    }
+  }
+}
+
+// Reativa o Wake Lock caso o usuário minimize/volte para a aba
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible') {
+    await requestScreenWakeLock();
+    // Garante que o vídeo não fique pausado pelo WebKit ao voltar para a aba
+    if (currentStream && video.paused) {
+      video.play().catch(() => {});
+    }
+  }
+});
+
+// ==========================================
+// 2. INICIALIZAÇÃO WEBGL
+// ==========================================
 function createShader(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source);
@@ -85,7 +118,6 @@ gl.attachShader(program, fragmentShader);
 gl.linkProgram(program);
 gl.useProgram(program);
 
-// Geometria fullscreen quad
 const positionBuffer = gl.createBuffer();
 gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
@@ -108,7 +140,6 @@ const texLoc = gl.getAttribLocation(program, 'a_texCoord');
 gl.enableVertexAttribArray(texLoc);
 gl.vertexAttribPointer(texLoc, 2, gl.FLOAT, false, 0, 0);
 
-// Textura do vídeo
 const texture = gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D, texture);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -116,7 +147,6 @@ gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
-// Uniforms
 const uResolution = gl.getUniformLocation(program, 'u_resolution');
 const uVideoRes = gl.getUniformLocation(program, 'u_videoRes');
 const uTime = gl.getUniformLocation(program, 'u_time');
@@ -126,16 +156,30 @@ const uGrain = gl.getUniformLocation(program, 'u_grain');
 const uNightLevel = gl.getUniformLocation(program, 'u_nightLevel');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
 
-// Controle de Lanterna / Flash IR (Torch API)
+// ==========================================
+// 3. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
+// ==========================================
+async function ensureVideoPlaying() {
+  if (!currentStream) return;
+  const vTrack = currentStream.getVideoTracks()[0];
+  if (!vTrack || vTrack.readyState === 'ended') {
+    await startCamera();
+    return;
+  }
+  if (video.paused || video.ended) {
+    try {
+      await video.play();
+    } catch (e) {}
+  }
+}
+
 async function setTorch(enabled) {
   if (!currentStream) return false;
   const videoTrack = currentStream.getVideoTracks()[0];
   if (!videoTrack) return false;
 
   const capabilities = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
-  if (!capabilities.torch) {
-    return false;
-  }
+  if (!capabilities.torch) return false;
 
   try {
     await videoTrack.applyConstraints({
@@ -143,7 +187,6 @@ async function setTorch(enabled) {
     });
     return true;
   } catch (err) {
-    console.warn('Torch constraint error:', err);
     return false;
   }
 }
@@ -162,7 +205,6 @@ function updateFlashUI(supported = true) {
   hudFlashState.textContent = torchOn ? 'IR:ON' : 'IR:OFF';
 }
 
-// Inicia Câmera + Áudio na resolução vertical 9:16 selecionada
 async function startCamera() {
   if (currentStream) {
     currentStream.getTracks().forEach(track => track.stop());
@@ -173,7 +215,6 @@ async function startCamera() {
   canvas.height = target.height;
   hudResLabel.textContent = `${target.label} 9:16`;
 
-  // No iOS Safari em retrato, solicitar o lado maior como ideal e aspectRatio 9/16 melhora a nitidez nativa
   const constraints = {
     video: {
       facingMode: { ideal: facingMode },
@@ -213,7 +254,6 @@ async function startCamera() {
   updateFlashUI(true);
 }
 
-// Desenha um frame atual no WebGL
 function drawFrame() {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -233,14 +273,16 @@ function drawFrame() {
   }
 }
 
-// Loop de renderização WebGL
 function render() {
+  // Se o Safari pausar o <video> oculto após download/gravação, retoma imediatamente
+  if (currentStream && video.paused && !video.ended) {
+    video.play().catch(() => {});
+  }
   drawFrame();
   updateTimecode();
   requestAnimationFrame(render);
 }
 
-// Formata Timecode MiniDV (HH:MM:SS:FF)
 function updateTimecode() {
   const elapsed = isRecording ? (performance.now() - recStartTime) : 0;
   const totalSeconds = Math.floor(elapsed / 1000);
@@ -251,40 +293,47 @@ function updateTimecode() {
   timecodeEl.textContent = `${hrs}:${mins}:${secs}:${frames}`;
 }
 
-// Efeito sonoro sintetizado de obturador retrô (Web Audio API)
+// Reutiliza um único AudioContext para não conflitar com a sessão de áudio da câmera no iOS
 function playShutterSound() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume();
+    }
+    const osc = sharedAudioCtx.createOscillator();
+    const gain = sharedAudioCtx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(950, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(180, ctx.currentTime + 0.06);
-    gain.gain.setValueAtTime(0.18, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
+    osc.frequency.setValueAtTime(950, sharedAudioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(180, sharedAudioCtx.currentTime + 0.06);
+    gain.gain.setValueAtTime(0.16, sharedAudioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, sharedAudioCtx.currentTime + 0.07);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(sharedAudioCtx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + 0.075);
+    osc.stop(sharedAudioCtx.currentTime + 0.075);
   } catch (e) {}
 }
 
-// Captura de Foto Instantânea 9:16 (PNG/JPG processado pela GPU)
+// ==========================================
+// 4. FOTO SEM CONGELAR O VISOR
+// ==========================================
 function capturePhoto() {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
 
-  // Garante frame atualizado no buffer WebGL
   drawFrame();
-
-  // Feedback visual e sonoro de obturador
   playShutterSound();
+
   shutterFlash.classList.add('active');
   setTimeout(() => shutterFlash.classList.remove('active'), 140);
 
   const target = RESOLUTIONS[currentResKey];
-  canvas.toBlob((blob) => {
+
+  // toDataURL + toBlob assíncrono sem disparar navegação de página no Safari
+  canvas.toBlob(async (blob) => {
     if (!blob) return;
     if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
     lastDownloadUrl = URL.createObjectURL(blob);
@@ -295,17 +344,14 @@ function capturePhoto() {
     btnDownload.textContent = 'SAVE PHOTO';
     btnDownload.classList.remove('hidden');
 
-    // Dispara download automático e também mantém o botão SAVE PHOTO visível para o iOS Safari
-    const tempLink = document.createElement('a');
-    tempLink.href = lastDownloadUrl;
-    tempLink.download = filename;
-    document.body.appendChild(tempLink);
-    tempLink.click();
-    document.body.removeChild(tempLink);
+    // Garante que o fluxo de vídeo continue rodando sem interrupção no Safari
+    await ensureVideoPlaying();
   }, 'image/jpeg', 0.94);
 }
 
-// Gravação do Canvas Processado 9:16 + Áudio do Microfone
+// ==========================================
+// 5. GRAVAÇÃO DE VÍDEO SEM CONGELAR O VISOR
+// ==========================================
 function toggleRecording() {
   if (!isRecording) {
     recordedChunks = [];
@@ -315,9 +361,12 @@ function toggleRecording() {
     const target = RESOLUTIONS[currentResKey];
     const canvasStream = canvas.captureStream(30);
 
+    // Clona a faixa de áudio para que parar o MediaRecorder não encerre o microfone principal
     const audioTracks = currentStream ? currentStream.getAudioTracks() : [];
-    if (audioTracks.length > 0) {
-      canvasStream.addTrack(audioTracks[0]);
+    let clonedAudioTrack = null;
+    if (audioTracks.length > 0 && audioTracks[0].readyState === 'live') {
+      clonedAudioTrack = audioTracks[0].clone();
+      canvasStream.addTrack(clonedAudioTrack);
     }
 
     const mimeTypes = [
@@ -337,7 +386,11 @@ function toggleRecording() {
       if (e.data && e.data.size > 0) recordedChunks.push(e.data);
     };
 
-    mediaRecorder.onstop = () => {
+    mediaRecorder.onstop = async () => {
+      // Encerra apenas as faixas temporárias da gravação, preservando a câmera ao vivo
+      canvasStream.getVideoTracks().forEach(t => t.stop());
+      if (clonedAudioTrack) clonedAudioTrack.stop();
+
       const ext = selectedMime.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(recordedChunks, { type: selectedMime || 'video/mp4' });
       if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
@@ -348,9 +401,12 @@ function toggleRecording() {
       btnDownload.textContent = 'SAVE TAPE';
       btnDownload.classList.remove('hidden');
       resSelect.disabled = false;
+
+      // Retoma o <video> imediatamente caso o WebKit tenha pausado ao liberar o encoder
+      await ensureVideoPlaying();
     };
 
-    mediaRecorder.start(200);
+    mediaRecorder.start(250);
     isRecording = true;
     recStartTime = performance.now();
     recIndicator.textContent = '● REC';
@@ -365,11 +421,17 @@ function toggleRecording() {
   }
 }
 
-// Eventos dos Botões
+// ==========================================
+// 6. EVENTOS DOS CONTROLES
+// ==========================================
 btnPower.addEventListener('click', async () => {
   await startCamera();
+  await requestScreenWakeLock();
   startOverlay.style.display = 'none';
-  render();
+  if (!renderLoopRunning) {
+    renderLoopRunning = true;
+    render();
+  }
 });
 
 btnFlash.addEventListener('click', async () => {
@@ -399,7 +461,13 @@ btnFlip.addEventListener('click', async () => {
 btnPhoto.addEventListener('click', capturePhoto);
 btnRec.addEventListener('click', toggleRecording);
 
-// Eventos dos Sliders
+// Garante que clicar em SAVE não pause o visor no iOS
+btnDownload.addEventListener('click', () => {
+  setTimeout(() => {
+    ensureVideoPlaying();
+  }, 400);
+});
+
 fisheyeSlider.addEventListener('input', (e) => {
   params.fisheye = parseFloat(e.target.value);
   valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
@@ -423,12 +491,10 @@ nightSlider.addEventListener('input', (e) => {
   valNight.textContent = `${Math.round(params.nightLevel * 100)}%`;
 });
 
-// Data estilo Handycam
 const now = new Date();
 const months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 hudDate.textContent = `${String(now.getDate()).padStart(2, '0')} ${months[now.getMonth()]} 2000`;
 
-// Registro PWA
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
