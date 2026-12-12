@@ -11,6 +11,7 @@ const resSelect = document.getElementById('res-select');
 const btnFlip = document.getElementById('btn-flip');
 const btnPhoto = document.getElementById('btn-photo');
 const btnRec = document.getElementById('btn-rec');
+const btnRecLabel = document.getElementById('btn-rec-label');
 const btnDownload = document.getElementById('btn-download');
 
 // Sliders & Readouts
@@ -84,11 +85,9 @@ async function requestScreenWakeLock() {
   }
 }
 
-// Reativa o Wake Lock caso o usuário minimize/volte para a aba
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
     await requestScreenWakeLock();
-    // Garante que o vídeo não fique pausado pelo WebKit ao voltar para a aba
     if (currentStream && video.paused) {
       video.play().catch(() => {});
     }
@@ -274,7 +273,6 @@ function drawFrame() {
 }
 
 function render() {
-  // Se o Safari pausar o <video> oculto após download/gravação, retoma imediatamente
   if (currentStream && video.paused && !video.ended) {
     video.play().catch(() => {});
   }
@@ -283,6 +281,7 @@ function render() {
   requestAnimationFrame(render);
 }
 
+// Formata tempo de gravação (MM:SS) para o botão REC e (HH:MM:SS:FF) para a HUD
 function updateTimecode() {
   const elapsed = isRecording ? (performance.now() - recStartTime) : 0;
   const totalSeconds = Math.floor(elapsed / 1000);
@@ -291,9 +290,15 @@ function updateTimecode() {
   const secs = String(totalSeconds % 60).padStart(2, '0');
   const frames = String(Math.floor((elapsed % 1000) / (1000 / 30))).padStart(2, '0');
   timecodeEl.textContent = `${hrs}:${mins}:${secs}:${frames}`;
+
+  if (isRecording) {
+    const recMins = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+    btnRecLabel.textContent = `${recMins}:${secs}`;
+  } else {
+    btnRecLabel.textContent = 'REC';
+  }
 }
 
-// Reutiliza um único AudioContext para não conflitar com a sessão de áudio da câmera no iOS
 function playShutterSound() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -332,7 +337,6 @@ function capturePhoto() {
 
   const target = RESOLUTIONS[currentResKey];
 
-  // toDataURL + toBlob assíncrono sem disparar navegação de página no Safari
   canvas.toBlob(async (blob) => {
     if (!blob) return;
     if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
@@ -344,13 +348,12 @@ function capturePhoto() {
     btnDownload.textContent = 'SAVE PHOTO';
     btnDownload.classList.remove('hidden');
 
-    // Garante que o fluxo de vídeo continue rodando sem interrupção no Safari
     await ensureVideoPlaying();
   }, 'image/jpeg', 0.94);
 }
 
 // ==========================================
-// 5. GRAVAÇÃO DE VÍDEO SEM CONGELAR O VISOR
+// 5. GRAVAÇÃO DE VÍDEO COM TEMPO NO BOTÃO REC
 // ==========================================
 function toggleRecording() {
   if (!isRecording) {
@@ -361,7 +364,6 @@ function toggleRecording() {
     const target = RESOLUTIONS[currentResKey];
     const canvasStream = canvas.captureStream(30);
 
-    // Clona a faixa de áudio para que parar o MediaRecorder não encerre o microfone principal
     const audioTracks = currentStream ? currentStream.getAudioTracks() : [];
     let clonedAudioTrack = null;
     if (audioTracks.length > 0 && audioTracks[0].readyState === 'live') {
@@ -387,7 +389,6 @@ function toggleRecording() {
     };
 
     mediaRecorder.onstop = async () => {
-      // Encerra apenas as faixas temporárias da gravação, preservando a câmera ao vivo
       canvasStream.getVideoTracks().forEach(t => t.stop());
       if (clonedAudioTrack) clonedAudioTrack.stop();
 
@@ -402,7 +403,6 @@ function toggleRecording() {
       btnDownload.classList.remove('hidden');
       resSelect.disabled = false;
 
-      // Retoma o <video> imediatamente caso o WebKit tenha pausado ao liberar o encoder
       await ensureVideoPlaying();
     };
 
@@ -412,12 +412,14 @@ function toggleRecording() {
     recIndicator.textContent = '● REC';
     recIndicator.className = 'status-badge recording';
     btnRec.classList.add('active');
+    btnRecLabel.textContent = '00:00';
   } else {
     mediaRecorder.stop();
     isRecording = false;
     recIndicator.textContent = 'STBY';
     recIndicator.className = 'status-badge standby';
     btnRec.classList.remove('active');
+    btnRecLabel.textContent = 'REC';
   }
 }
 
@@ -461,7 +463,6 @@ btnFlip.addEventListener('click', async () => {
 btnPhoto.addEventListener('click', capturePhoto);
 btnRec.addEventListener('click', toggleRecording);
 
-// Garante que clicar em SAVE não pause o visor no iOS
 btnDownload.addEventListener('click', () => {
   setTimeout(() => {
     ensureVideoPlaying();

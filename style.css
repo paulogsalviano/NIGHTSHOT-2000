@@ -19,38 +19,34 @@ body {
   background-color: #050605;
   color: var(--lcd-green);
   height: 100dvh;
+  width: 100vw;
   display: flex;
   justify-content: center;
-  align-items: center;
+  align-items: stretch;
   overflow: hidden;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 .handycam-chassis {
   width: 100%;
-  max-width: 520px;
+  max-width: 600px;
   height: 100%;
-  max-height: 100dvh;
-  background: linear-gradient(180deg, #1b1e1b 0%, #0d0f0d 100%);
-  border: 2px solid var(--border-metal);
+  background: #090b09;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 8px;
-  gap: 8px;
+  justify-content: flex-start;
+  overflow: hidden;
 }
 
-/* Container Vertical 9:16 */
+/* Visor expandido da borda superior até o topo do painel de botões */
 .viewfinder-container {
   position: relative;
-  height: 100%;
-  max-height: 64dvh;
-  aspect-ratio: 9 / 16;
-  max-width: 100%;
-  margin: 0 auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   background: #000;
-  border: 3px solid #262b26;
-  box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.9);
+  border-bottom: 2px solid #2b302b;
   overflow: hidden;
 }
 
@@ -76,6 +72,7 @@ body {
   transition: none;
 }
 
+/* HUD Retrô Sony Handycam Horizontal */
 .hud-overlay {
   position: absolute;
   inset: 0;
@@ -91,6 +88,7 @@ body {
 
 .hud-top, .hud-bottom {
   display: flex;
+  flex-direction: row;
   justify-content: space-between;
   align-items: center;
   width: 100%;
@@ -100,6 +98,7 @@ body {
 
 .hud-left, .hud-right {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 5px;
 }
@@ -139,6 +138,7 @@ body {
 
 .hud-telemetry {
   display: flex;
+  flex-direction: row;
   gap: 5px;
   font-size: 0.82em;
 }
@@ -177,20 +177,20 @@ body {
   margin-bottom: 14px;
 }
 
+/* Painel de Controles Compacto na Base */
 .control-deck {
-  background: #141714;
-  border: 1px solid #2c322c;
-  padding: 8px;
+  background: linear-gradient(180deg, #161a16 0%, #0d0f0d 100%);
+  padding: 7px 8px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  flex-shrink: 0;
+  gap: 6px;
+  flex: 0 0 auto;
 }
 
 .sliders-rack {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px 12px;
+  gap: 5px 10px;
 }
 
 .control-group {
@@ -244,7 +244,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: #1f241f;
   color: var(--lcd-green);
   border: 1px solid #3c473c;
-  padding: 9px 5px;
+  padding: 8px 5px;
   font-size: 11px;
   font-weight: bold;
   text-align: center;
@@ -276,21 +276,23 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .photo-btn {
-  flex: 1;
+  flex: 0.9;
   border-color: #4a6b4a;
   background: #1a261a;
   font-size: 11px;
 }
 
 .rec-btn {
-  flex: 1.1;
+  flex: 1.25;
   color: #ff6b6b;
   border-color: #5c2828;
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 6px;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .rec-dot {
@@ -298,15 +300,17 @@ input[type="range"]::-webkit-slider-thumb {
   height: 10px;
   border-radius: 50%;
   background: var(--rec-red);
+  flex-shrink: 0;
 }
 
 .rec-btn.active {
   background: #3a0d0d;
   border-color: var(--rec-red);
+  color: #ff9494;
 }
 
 .download-btn {
-  flex: 1;
+  flex: 0.95;
   background: #123318;
   border-color: var(--lcd-green);
   font-size: 11px;

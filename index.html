@@ -6,20 +6,20 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.3</title>
+  <title>NIGHTSHOT 2000 // V2.4</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="handycam-chassis">
-    <!-- Visor LCD Vertical 9:16 -->
+    <!-- Visor LCD expandido do topo da tela até o painel de botões -->
     <div class="viewfinder-container">
       <canvas id="gl-canvas" width="720" height="1280"></canvas>
 
       <!-- Flash visual de obturador de foto -->
       <div id="shutter-flash" class="shutter-flash"></div>
 
-      <!-- Camada HUD MiniDV / Sony NightShot (Mantida Horizontal no topo/base do visor) -->
+      <!-- Camada HUD MiniDV / Sony NightShot (Horizontal) -->
       <div class="hud-overlay">
         <div class="hud-top">
           <div class="hud-left">
@@ -123,7 +123,8 @@
           [◎] PHOTO
         </button>
         <button id="btn-rec" class="hw-btn rec-btn" title="Gravar Vídeo">
-          <span class="rec-dot"></span> REC
+          <span class="rec-dot"></span>
+          <span id="btn-rec-label">REC</span>
         </button>
         <a id="btn-download" class="hw-btn download-btn hidden" download="NIGHTSHOT_2000.mp4">SAVE</a>
       </div>
