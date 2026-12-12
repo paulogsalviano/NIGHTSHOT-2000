@@ -54,7 +54,7 @@ const FRAGMENT_SHADER_SOURCE = `
     return corrected;
   }
 
-  // Fisheye redondo preservado, com proteção para r grande no topo/base (9:16) não estourar
+  // Fisheye redondo preservado, com curva suave sem estourar no topo/base (9:16)
   vec2 applyFisheye(vec2 normCoord, float strength, out float r) {
     r = length(normCoord);
     if (strength <= 0.001 || r <= 0.00001) {
@@ -63,30 +63,25 @@ const FRAGMENT_SHADER_SOURCE = `
     float power = mix(0.0, 1.45, strength);
     float bind = 1.0;
     float theta = atan(normCoord.y, normCoord.x);
-    float rSafe = min(r, 1.05);
+    float rSafe = min(r, 1.02);
     float distortedR = tan(rSafe * power) / tan(bind * power);
     distortedR = mix(rSafe, distortedR * 0.88, strength);
-    if (r > 1.05) {
-      float edgeVal = mix(1.05, (tan(1.05 * power) / tan(bind * power)) * 0.88, strength);
-      distortedR = edgeVal + (r - 1.05);
+    if (r > 1.02) {
+      float edgeVal = mix(1.02, (tan(1.02 * power) / tan(bind * power)) * 0.88, strength);
+      distortedR = edgeVal + (r - 1.02) * 0.65;
     }
     return vec2(cos(theta), sin(theta)) * distortedR;
   }
 
-  // Amostra segura sem puxar/esticar bordas
-  vec3 sampleSafe(vec2 uv) {
-    if (uv.x < 0.002 || uv.x > 0.998 || uv.y < 0.002 || uv.y > 0.998) {
-      return vec3(0.0);
-    }
-    return texture2D(u_image, uv).rgb;
-  }
-
   // Amostra luminância com brilho alto para alimentar o CCD Bloom analógico
   vec3 sampleBloomTap(vec2 uv) {
-    vec3 s = sampleSafe(uv);
-    float l = dot(s, vec3(0.35, 0.50, 0.15));
-    float knee = smoothstep(0.56, 0.96, l);
-    return s * knee * knee;
+    if (uv.x < 0.003 || uv.x > 0.997 || uv.y < 0.003 || uv.y > 0.997) {
+      return vec3(0.0);
+    }
+    vec3 s = texture2D(u_image, uv).rgb;
+    float l = max(max(s.r, s.g), s.b);
+    float knee = smoothstep(0.38, 0.88, l);
+    return s * knee * (0.45 + 0.55 * knee);
   }
 
   void main() {
@@ -123,59 +118,60 @@ const FRAGMENT_SHADER_SOURCE = `
       float fineBand = hash(vec2(floor(finalUV.y * 72.0), tStep * 1.7 + u_glitchSeed));
 
       if (bandRand > 0.74) {
-        glitchShiftX += (bandRand - 0.87) * 0.10 * u_glitchActive;
+        glitchShiftX += (bandRand - 0.87) * 0.09 * u_glitchActive;
         glitchBurstBand = 1.0;
       }
       if (fineBand > 0.88) {
-        glitchShiftX -= (fineBand - 0.88) * 0.12 * u_glitchActive;
+        glitchShiftX -= (fineBand - 0.88) * 0.11 * u_glitchActive;
         glitchBurstBand = max(glitchBurstBand, 0.75);
       }
 
       float vJitter = hash1(tStep + u_glitchSeed * 13.0);
       if (vJitter > 0.68) {
-        glitchRollY = (vJitter - 0.84) * 0.015 * u_glitchActive;
+        glitchRollY = (vJitter - 0.84) * 0.014 * u_glitchActive;
       }
 
-      glitchExtraCA = 0.008 * u_glitchActive * (0.4 + glitchBurstBand);
+      glitchExtraCA = 0.007 * u_glitchActive * (0.4 + glitchBurstBand);
     }
 
     vec2 shiftedUV = vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY);
 
-    // Limita r^2 no caAmount para não explodir no topo/base (onde r chega a ~1.78 em 9:16)
-    float rCa = min(r, 1.15);
-    float caAmount = u_chromatic * 0.014 * (rCa * rCa) + glitchExtraCA;
+    // Aberração cromática contida para não criar borda colorida/esticada no topo e na base
+    float rCa = min(r, 1.05);
+    float caAmount = u_chromatic * 0.012 * (rCa * rCa) + glitchExtraCA;
     vec2 dir = normalize(warpedNorm + vec2(0.0001));
 
     vec2 uvR = getAspectCorrectedUV(shiftedUV + dir * caAmount);
     vec2 uvG = getAspectCorrectedUV(shiftedUV);
     vec2 uvB = getAspectCorrectedUV(shiftedUV - dir * caAmount);
 
-    // Sem clamp nas bordas que estica a linha superior/inferior: fora da área vira preto limpo
-    float colR = sampleSafe(uvR).r;
-    float colG = sampleSafe(uvG).g;
-    float colB = sampleSafe(uvB).b;
+    // Usa clamp suave apenas no canal RGB para evitar cortes coloridos na borda
+    float colR = texture2D(u_image, clamp(uvR, 0.002, 0.998)).r;
+    float colG = texture2D(u_image, clamp(uvG, 0.002, 0.998)).g;
+    float colB = texture2D(u_image, clamp(uvB, 0.002, 0.998)).b;
 
     // =========================================================
-    // 2. CCD BLOOM ANALÓGICO (Estouro de luzes e reflexos)
+    // 2. CCD BLOOM ANALÓGICO (Estouro de luzes e halo analógico visível)
     // =========================================================
     vec3 bloomAccum = vec3(0.0);
     if (u_bloom > 0.005) {
-      vec2 stepUV = vec2(0.004, 0.004) * mix(0.4, 1.3, u_bloom);
+      vec2 step1 = vec2(0.006, 0.006) * mix(0.5, 1.8, u_bloom);
+      vec2 step2 = vec2(0.014, 0.014) * mix(0.5, 2.2, u_bloom);
 
-      bloomAccum += sampleBloomTap(uvG + vec2( stepUV.x,  0.0));
-      bloomAccum += sampleBloomTap(uvG + vec2(-stepUV.x,  0.0));
-      bloomAccum += sampleBloomTap(uvG + vec2( 0.0,  stepUV.y));
-      bloomAccum += sampleBloomTap(uvG + vec2( 0.0, -stepUV.y));
+      bloomAccum += sampleBloomTap(uvG + vec2( step1.x,  0.0));
+      bloomAccum += sampleBloomTap(uvG + vec2(-step1.x,  0.0));
+      bloomAccum += sampleBloomTap(uvG + vec2( 0.0,  step1.y));
+      bloomAccum += sampleBloomTap(uvG + vec2( 0.0, -step1.y));
 
-      bloomAccum += sampleBloomTap(uvG + vec2( stepUV.x,  stepUV.y)) * 0.75;
-      bloomAccum += sampleBloomTap(uvG + vec2(-stepUV.x,  stepUV.y)) * 0.75;
-      bloomAccum += sampleBloomTap(uvG + vec2( stepUV.x, -stepUV.y)) * 0.75;
-      bloomAccum += sampleBloomTap(uvG + vec2(-stepUV.x, -stepUV.y)) * 0.75;
+      bloomAccum += sampleBloomTap(uvG + vec2( step2.x,  step2.y)) * 0.85;
+      bloomAccum += sampleBloomTap(uvG + vec2(-step2.x,  step2.y)) * 0.85;
+      bloomAccum += sampleBloomTap(uvG + vec2( step2.x, -step2.y)) * 0.85;
+      bloomAccum += sampleBloomTap(uvG + vec2(-step2.x, -step2.y)) * 0.85;
 
-      bloomAccum /= 7.0;
+      bloomAccum /= 7.4;
     }
 
-    vec3 rawRGB = vec3(colR, colG, colB) + bloomAccum * (u_bloom * 1.45);
+    vec3 rawRGB = vec3(colR, colG, colB) + bloomAccum * (u_bloom * 2.8);
 
     float lumR = dot(rawRGB, vec3(0.45, 0.45, 0.10));
     float lumG = dot(rawRGB.gbr, vec3(0.55, 0.35, 0.10));
@@ -196,10 +192,10 @@ const FRAGMENT_SHADER_SOURCE = `
 
     vec3 nightshotColor = mix(neutralIR, greenPhosphor, u_nightLevel);
 
-    // Estouro especular pontual nos brilhos fortes
-    float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 1.8, 0.0, 1.0);
+    // Estouro especular visível nas luzes com CCD Bloom alto
+    float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.4, 0.0, 1.0);
     vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
-    nightshotColor = mix(nightshotColor, blownHighlight, bloomCore * 0.65);
+    nightshotColor = mix(nightshotColor, blownHighlight, bloomCore * 0.82);
 
     // Ruído branco de fita nas faixas do glitch
     if (glitchBurstBand > 0.01) {
@@ -216,15 +212,16 @@ const FRAGMENT_SHADER_SOURCE = `
     float scanline = sin(v_texCoord.y * 640.0 * 3.14159) * (0.015 + u_grain * 0.02);
     nightshotColor -= scanline;
 
-    float vignette = 1.0 - smoothstep(lensRadius * 0.55, lensRadius, r);
-    nightshotColor *= mix(0.25, 1.0, vignette);
+    // Borda limpa e suave sem degrau esquisito
+    float edgeFade = 1.0 - smoothstep(lensRadius * 0.72, lensRadius, r);
+    nightshotColor *= mix(0.45, 1.0, edgeFade);
 
     if (u_fisheye > 0.15) {
-      float rimBand = smoothstep(lensRadius - 0.045, lensRadius - 0.008, r) *
+      float rimBand = smoothstep(lensRadius - 0.04, lensRadius - 0.008, r) *
                       (1.0 - smoothstep(lensRadius - 0.008, lensRadius, r));
       float lightAngle = dot(normalize(circleCoord + 0.001), normalize(vec2(-0.7, 0.7)));
-      float glassFlare = pow(max(lightAngle, 0.0), 3.0) * rimBand * 0.45 * u_fisheye;
-      float innerRim = rimBand * 0.12 * u_fisheye;
+      float glassFlare = pow(max(lightAngle, 0.0), 3.0) * rimBand * 0.38 * u_fisheye;
+      float innerRim = rimBand * 0.10 * u_fisheye;
 
       vec3 rimTint = mix(vec3(0.6, 0.7, 0.65), vec3(0.15, 0.85, 0.35), u_nightLevel);
       nightshotColor += rimTint * (glassFlare + innerRim);
