@@ -1,10 +1,10 @@
-const CACHE_NAME = 'nightshot-2000-v2-13';
+const CACHE_NAME = 'nightshot-2000-v2-14';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=213',
-  './app.js?v=213',
-  './shaders.js?v=213',
+  './style.css?v=214',
+  './app.js?v=214',
+  './shaders.js?v=214',
   './manifest.json'
 ];
 
