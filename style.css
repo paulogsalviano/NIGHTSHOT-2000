@@ -28,7 +28,7 @@ body {
 
 .handycam-chassis {
   width: 100%;
-  max-width: 960px;
+  max-width: 520px;
   height: 100%;
   max-height: 100dvh;
   background: linear-gradient(180deg, #1b1e1b 0%, #0d0f0d 100%);
@@ -40,13 +40,14 @@ body {
   gap: 8px;
 }
 
-/* Container 16:9 travado sem achatamento */
+/* Container Vertical 9:16 ocupando a maior parte da tela do celular */
 .viewfinder-container {
   position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: 56dvh;
-  margin: auto;
+  height: 100%;
+  max-height: 64dvh;
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  margin: 0 auto;
   background: #000;
   border: 3px solid #262b26;
   box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.9);
@@ -57,34 +58,52 @@ body {
   width: 100%;
   height: 100%;
   display: block;
-  object-fit: contain;
+  object-fit: cover;
 }
 
-/* HUD Retrô Sony Handycam */
+/* Flash branco/verde rápido ao tirar foto */
+.shutter-flash {
+  position: absolute;
+  inset: 0;
+  background: rgba(180, 255, 195, 0.85);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease-out;
+  z-index: 6;
+}
+
+.shutter-flash.active {
+  opacity: 1;
+  transition: none;
+}
+
+/* HUD Retrô Sony Handycam Horizontal no topo e base do visor 9:16 */
 .hud-overlay {
   position: absolute;
   inset: 0;
-  padding: 10px 14px;
+  padding: 10px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   pointer-events: none;
   text-shadow: 0 0 6px var(--lcd-glow), 1px 1px 0 #000;
   font-weight: bold;
-  letter-spacing: 0.8px;
+  letter-spacing: 0.4px;
 }
 
 .hud-top, .hud-bottom {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: clamp(10px, 2vw, 14px);
+  width: 100%;
+  font-size: clamp(9px, 2.5vw, 12px);
+  white-space: nowrap;
 }
 
 .hud-left, .hud-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
 }
 
 .status-badge.standby {
@@ -99,14 +118,14 @@ body {
 
 .nightshot-tag {
   border: 1px solid var(--lcd-green);
-  padding: 2px 5px;
+  padding: 1px 4px;
   font-size: 0.82em;
-  background: rgba(0, 30, 5, 0.45);
+  background: rgba(0, 30, 5, 0.5);
 }
 
 .battery-icon {
   border: 1px solid var(--lcd-green);
-  padding: 1px 4px;
+  padding: 1px 3px;
   font-size: 0.82em;
 }
 
@@ -122,7 +141,11 @@ body {
 
 .hud-telemetry {
   display: flex;
-  gap: 8px;
+  gap: 5px;
+  font-size: 0.82em;
+}
+
+.hud-date {
   font-size: 0.82em;
 }
 
@@ -134,18 +157,19 @@ body {
   display: flex;
   justify-content: center;
   align-items: center;
+  padding: 12px;
   z-index: 10;
 }
 
 .boot-box {
   text-align: center;
   border: 1px solid var(--lcd-green);
-  padding: 18px;
+  padding: 16px 12px;
   background: #070d07;
 }
 
 .boot-title {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: bold;
   margin-bottom: 6px;
 }
@@ -163,19 +187,20 @@ body {
   padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
 .sliders-rack {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px 12px;
+  gap: 6px 12px;
 }
 
 .control-group {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   font-size: 10px;
 }
 
@@ -192,7 +217,7 @@ body {
 input[type="range"] {
   -webkit-appearance: none;
   width: 100%;
-  height: 6px;
+  height: 5px;
   background: #080a08;
   border: 1px solid #354235;
   outline: none;
@@ -200,8 +225,8 @@ input[type="range"] {
 
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   background: var(--lcd-green);
   border: 1px solid #000;
   cursor: pointer;
@@ -209,21 +234,21 @@ input[type="range"]::-webkit-slider-thumb {
 
 .switches-rack {
   display: grid;
-  grid-template-columns: 1fr 1.3fr 0.9fr;
+  grid-template-columns: 1fr 1.35fr 0.85fr;
   gap: 6px;
 }
 
 .buttons-rack {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .hw-btn, .hw-select {
   background: #1f241f;
   color: var(--lcd-green);
   border: 1px solid #3c473c;
-  padding: 9px 6px;
+  padding: 9px 5px;
   font-size: 11px;
   font-weight: bold;
   text-align: center;
@@ -254,8 +279,15 @@ input[type="range"]::-webkit-slider-thumb {
   box-shadow: 0 0 8px rgba(77, 255, 115, 0.35);
 }
 
-.rec-btn {
+.photo-btn {
   flex: 1;
+  border-color: #4a6b4a;
+  background: #1a261a;
+  font-size: 11px;
+}
+
+.rec-btn {
+  flex: 1.1;
   color: #ff6b6b;
   border-color: #5c2828;
   display: flex;
@@ -281,7 +313,10 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 1;
   background: #123318;
   border-color: var(--lcd-green);
-  font-size: 12px;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .hidden {

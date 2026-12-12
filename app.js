@@ -4,10 +4,12 @@ const video = document.getElementById('camera-feed');
 
 // Controles UI
 const startOverlay = document.getElementById('start-overlay');
+const shutterFlash = document.getElementById('shutter-flash');
 const btnPower = document.getElementById('btn-power');
 const btnFlash = document.getElementById('btn-flash');
 const resSelect = document.getElementById('res-select');
 const btnFlip = document.getElementById('btn-flip');
+const btnPhoto = document.getElementById('btn-photo');
 const btnRec = document.getElementById('btn-rec');
 const btnDownload = document.getElementById('btn-download');
 
@@ -40,14 +42,15 @@ let recordedChunks = [];
 let isRecording = false;
 let recStartTime = 0;
 let startTime = performance.now();
+let lastDownloadUrl = null;
 
-// Tabela de Resoluções 16:9 (de 360p até 4K)
+// Tabela de Resoluções Verticais 9:16 (de 360p até 4K)
 const RESOLUTIONS = {
-  '360':  { width: 640,  height: 360,  label: '360P',  bitrate: 1800000 },
-  '480':  { width: 854,  height: 480,  label: '480P',  bitrate: 3000000 },
-  '720':  { width: 1280, height: 720,  label: '720P',  bitrate: 5500000 },
-  '1080': { width: 1920, height: 1080, label: '1080P', bitrate: 10000000 },
-  '2160': { width: 3840, height: 2160, label: '4K UHD', bitrate: 22000000 }
+  '360':  { width: 360,  height: 640,  label: '360P',   bitrate: 1800000 },
+  '480':  { width: 480,  height: 854,  label: '480P',   bitrate: 3000000 },
+  '720':  { width: 720,  height: 1280, label: '720P',   bitrate: 5500000 },
+  '1080': { width: 1080, height: 1920, label: '1080P',  bitrate: 10000000 },
+  '2160': { width: 2160, height: 3840, label: '4K UHD', bitrate: 22000000 }
 };
 
 let currentResKey = '720';
@@ -159,7 +162,7 @@ function updateFlashUI(supported = true) {
   hudFlashState.textContent = torchOn ? 'IR:ON' : 'IR:OFF';
 }
 
-// Inicia Câmera + Áudio na resolução selecionada
+// Inicia Câmera + Áudio na resolução vertical 9:16 selecionada
 async function startCamera() {
   if (currentStream) {
     currentStream.getTracks().forEach(track => track.stop());
@@ -168,13 +171,15 @@ async function startCamera() {
   const target = RESOLUTIONS[currentResKey];
   canvas.width = target.width;
   canvas.height = target.height;
-  hudResLabel.textContent = `${target.label} 16:9`;
+  hudResLabel.textContent = `${target.label} 9:16`;
 
+  // No iOS Safari em retrato, solicitar o lado maior como ideal e aspectRatio 9/16 melhora a nitidez nativa
   const constraints = {
     video: {
       facingMode: { ideal: facingMode },
-      width: { ideal: target.width },
-      height: { ideal: target.height }
+      width: { ideal: target.height },
+      height: { ideal: target.width },
+      aspectRatio: { ideal: 9 / 16 }
     },
     audio: true
   };
@@ -182,18 +187,23 @@ async function startCamera() {
   try {
     currentStream = await navigator.mediaDevices.getUserMedia(constraints);
   } catch (err) {
-    // Fallback sem áudio caso o usuário negue microfone
-    currentStream = await navigator.mediaDevices.getUserMedia({
-      video: constraints.video,
-      audio: false
-    });
+    try {
+      currentStream = await navigator.mediaDevices.getUserMedia({
+        video: constraints.video,
+        audio: false
+      });
+    } catch (fallbackErr) {
+      currentStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facingMode } },
+        audio: false
+      });
+    }
   }
 
   params.mirror = facingMode === 'user' ? 1.0 : 0.0;
   video.srcObject = currentStream;
   await video.play();
 
-  // Reaplica o estado do flash se estiver na câmera traseira
   if (facingMode === 'environment' && torchOn) {
     const ok = await setTorch(true);
     if (!ok) torchOn = false;
@@ -203,8 +213,8 @@ async function startCamera() {
   updateFlashUI(true);
 }
 
-// Loop de renderização WebGL
-function render() {
+// Desenha um frame atual no WebGL
+function drawFrame() {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
@@ -221,7 +231,11 @@ function render() {
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
+}
 
+// Loop de renderização WebGL
+function render() {
+  drawFrame();
   updateTimecode();
   requestAnimationFrame(render);
 }
@@ -237,12 +251,66 @@ function updateTimecode() {
   timecodeEl.textContent = `${hrs}:${mins}:${secs}:${frames}`;
 }
 
-// Gravação do Canvas Processado + Áudio do Microfone
+// Efeito sonoro sintetizado de obturador retrô (Web Audio API)
+function playShutterSound() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(950, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(180, ctx.currentTime + 0.06);
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.075);
+  } catch (e) {}
+}
+
+// Captura de Foto Instantânea 9:16 (PNG/JPG processado pela GPU)
+function capturePhoto() {
+  if (video.readyState < video.HAVE_CURRENT_DATA) return;
+
+  // Garante frame atualizado no buffer WebGL
+  drawFrame();
+
+  // Feedback visual e sonoro de obturador
+  playShutterSound();
+  shutterFlash.classList.add('active');
+  setTimeout(() => shutterFlash.classList.remove('active'), 140);
+
+  const target = RESOLUTIONS[currentResKey];
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
+    lastDownloadUrl = URL.createObjectURL(blob);
+
+    const filename = `NIGHTSHOT_2000_PHOTO_${target.label}_${Date.now()}.jpg`;
+    btnDownload.href = lastDownloadUrl;
+    btnDownload.download = filename;
+    btnDownload.textContent = 'SAVE PHOTO';
+    btnDownload.classList.remove('hidden');
+
+    // Dispara download automático e também mantém o botão SAVE PHOTO visível para o iOS Safari
+    const tempLink = document.createElement('a');
+    tempLink.href = lastDownloadUrl;
+    tempLink.download = filename;
+    document.body.appendChild(tempLink);
+    tempLink.click();
+    document.body.removeChild(tempLink);
+  }, 'image/jpeg', 0.94);
+}
+
+// Gravação do Canvas Processado 9:16 + Áudio do Microfone
 function toggleRecording() {
   if (!isRecording) {
     recordedChunks = [];
     btnDownload.classList.add('hidden');
-    resSelect.disabled = true; // Trava resolução durante a gravação
+    resSelect.disabled = true;
 
     const target = RESOLUTIONS[currentResKey];
     const canvasStream = canvas.captureStream(30);
@@ -272,9 +340,12 @@ function toggleRecording() {
     mediaRecorder.onstop = () => {
       const ext = selectedMime.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(recordedChunks, { type: selectedMime || 'video/mp4' });
-      const url = URL.createObjectURL(blob);
-      btnDownload.href = url;
-      btnDownload.download = `NIGHTSHOT_2000_${target.label}_${Date.now()}.${ext}`;
+      if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
+      lastDownloadUrl = URL.createObjectURL(blob);
+
+      btnDownload.href = lastDownloadUrl;
+      btnDownload.download = `NIGHTSHOT_2000_VIDEO_${target.label}_${Date.now()}.${ext}`;
+      btnDownload.textContent = 'SAVE TAPE';
       btnDownload.classList.remove('hidden');
       resSelect.disabled = false;
     };
@@ -302,7 +373,7 @@ btnPower.addEventListener('click', async () => {
 });
 
 btnFlash.addEventListener('click', async () => {
-  if (facingMode === 'user') return; // Câmera frontal não possui LED traseiro
+  if (facingMode === 'user') return;
   const desiredState = !torchOn;
   const ok = await setTorch(desiredState);
   if (ok) {
@@ -325,6 +396,7 @@ btnFlip.addEventListener('click', async () => {
   await startCamera();
 });
 
+btnPhoto.addEventListener('click', capturePhoto);
 btnRec.addEventListener('click', toggleRecording);
 
 // Eventos dos Sliders

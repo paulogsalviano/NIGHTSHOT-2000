@@ -12,8 +12,8 @@ const FRAGMENT_SHADER_SOURCE = `
   precision highp float;
 
   uniform sampler2D u_image;
-  uniform vec2 u_resolution;     // Resolução do canvas (ex: 1280x720 ou 3840x2160)
-  uniform vec2 u_videoRes;       // Resolução real da câmera do iPhone
+  uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280 ou 2160x3840)
+  uniform vec2 u_videoRes;       // Resolução real do sensor da câmera do iPhone
   uniform float u_time;          // Tempo para ruído/grão
   uniform float u_fisheye;       // 0.0 a 1.0 (intensidade da lente)
   uniform float u_chromatic;     // 0.0 a 1.0 (aberração cromática)
@@ -30,9 +30,9 @@ const FRAGMENT_SHADER_SOURCE = `
     return fract(p.x * p.y);
   }
 
-  // Ajusta UV da câmera para preencher 16:9 sem achatar (aspect fill)
+  // Ajusta UV da câmera para preencher 9:16 sem achatar (aspect fill)
   vec2 getAspectCorrectedUV(vec2 uv) {
-    float canvasAspect = u_resolution.x / u_resolution.y;
+    float canvasAspect = u_resolution.x / u_resolution.y; // 0.5625 (9:16)
     float videoAspect = u_videoRes.x / max(u_videoRes.y, 1.0);
     vec2 scale = vec2(1.0);
 
@@ -64,21 +64,21 @@ const FRAGMENT_SHADER_SOURCE = `
   }
 
   void main() {
-    float aspect = u_resolution.x / u_resolution.y; // 1.777 (16:9)
+    float aspect = u_resolution.x / u_resolution.y; // 0.5625 para 9:16
 
-    // Coordenadas centralizadas com proporção 1:1 real para círculo perfeito
+    // Normalização isotrópica pelo menor eixo (largura em 9:16) para manter o círculo perfeitamente redondo
     vec2 centered = (v_texCoord - 0.5) * 2.0;
-    vec2 circleCoord = vec2(centered.x * aspect, centered.y);
+    vec2 circleCoord = vec2(centered.x, centered.y / aspect);
 
     float r = 0.0;
     vec2 warpedCircle = applyFisheye(circleCoord, u_fisheye, r);
 
-    // Converte de volta para espaço retangular 16:9
-    vec2 warpedNorm = vec2(warpedCircle.x / aspect, warpedCircle.y);
+    // Converte de volta para espaço retangular 9:16
+    vec2 warpedNorm = vec2(warpedCircle.x, warpedCircle.y * aspect);
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
-    // Raio máximo do barril da lente fisheye
-    float lensRadius = mix(2.2, 1.08, u_fisheye);
+    // Raio máximo do barril da lente fisheye encaixado na largura do quadro 9:16
+    float lensRadius = mix(2.4, 1.04, u_fisheye);
 
     // Fora do barril físico da lente fisheye = preto absoluto
     if (u_fisheye > 0.05 && r > lensRadius) {
@@ -109,7 +109,7 @@ const FRAGMENT_SHADER_SOURCE = `
     lumVec = pow(clamp(lumVec * nightGain, 0.0, 1.0), vec3(mix(0.95, 0.80, u_nightLevel)));
     lumVec = smoothstep(0.03, 0.96, lumVec);
 
-    // Base monocromática neutra (PB infravermelho) vs Fósforo Verde NightShot saturado
+    // Base monocromática neutra vs Fósforo Verde NightShot saturado
     float baseMono = lumVec.g;
     vec3 neutralIR = vec3(baseMono * 0.92, baseMono * 0.96, baseMono * 0.94);
 
@@ -118,18 +118,16 @@ const FRAGMENT_SHADER_SOURCE = `
     greenPhosphor.g = lumVec.g * 1.12;
     greenPhosphor.b = lumVec.b * 0.14 + (lumVec.b - lumVec.g) * 0.50;
 
-    // Interpolação controlada pelo slider NIGHT GREEN (de IR PB frio até verde fosforescente intenso)
     vec3 nightshotColor = mix(neutralIR, greenPhosphor, u_nightLevel);
 
-    // Granulação digital controlada pelo slider FILM GRAIN (0.0 a 0.28 de amplitude)
-    // Normalizamos a grade de grão para 640x360 virtual para que o grão fique visível mesmo em 4K!
-    vec2 grainGrid = floor(v_texCoord * vec2(640.0, 360.0));
+    // Granulação digital controlada pelo slider FILM GRAIN (grade 9:16 virtual consistente em qualquer resolução)
+    vec2 grainGrid = floor(v_texCoord * vec2(360.0, 640.0));
     float grainNoise = hash(grainGrid + fract(u_time * 60.0) * 100.0) - 0.5;
     float grainStrength = u_grain * 0.26;
     nightshotColor += vec3(grainNoise * 0.35, grainNoise, grainNoise * 0.4) * grainStrength;
 
-    // Scanlines sutis de visor LCD MiniDV
-    float scanline = sin(v_texCoord.y * 360.0 * 3.14159) * (0.015 + u_grain * 0.02);
+    // Scanlines horizontais sutis de visor LCD MiniDV
+    float scanline = sin(v_texCoord.y * 640.0 * 3.14159) * (0.015 + u_grain * 0.02);
     nightshotColor -= scanline;
 
     // Vinheta óptica gradual da lente

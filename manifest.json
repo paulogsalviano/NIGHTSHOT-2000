@@ -3,8 +3,8 @@
   "short_name": "NIGHTSHOT",
   "start_url": "./index.html",
   "scope": "./",
-  "display": "standalone",
-  "orientation": "any",
+  "display": "portrait",
+  "orientation": "portrait",
   "background_color": "#050605",
   "theme_color": "#050605"
 }
