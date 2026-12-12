@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#050805" />
+  <title>NIGHTSHOT 2000 // V2.1</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="handycam-chassis">
+    <!-- Visor LCD 16:9 -->
+    <div class="viewfinder-container">
+      <canvas id="gl-canvas" width="1280" height="720"></canvas>
+
+      <!-- Camada HUD MiniDV / Sony NightShot -->
+      <div class="hud-overlay">
+        <div class="hud-top">
+          <div class="hud-left">
+            <span id="rec-indicator" class="status-badge standby">STBY</span>
+            <span id="timecode" class="hud-text">00:00:00:00</span>
+          </div>
+          <div class="hud-center">
+            <span class="nightshot-tag" id="hud-ir-tag">NIGHTSHOT [IR ON]</span>
+          </div>
+          <div class="hud-right">
+            <span class="hud-text" id="hud-res-label">720P 16:9</span>
+            <div class="battery-icon">
+              <span class="battery-text">148m</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mira central sutil de foco -->
+        <div class="hud-crosshair"></div>
+
+        <div class="hud-bottom">
+          <div class="hud-telemetry">
+            <span id="hud-flash-state">IR:OFF</span>
+            <span id="hud-fisheye-val">LENS:0.65</span>
+            <span id="hud-ca-val">CA:0.25</span>
+            <span id="hud-grain-val">GRN:0.45</span>
+          </div>
+          <div class="hud-date" id="hud-date">12 DEC 2000</div>
+        </div>
+      </div>
+
+      <!-- Tela inicial para desbloquear câmera/áudio no iOS -->
+      <div id="start-overlay" class="start-screen">
+        <div class="boot-box">
+          <p class="boot-title">SONY HANDYCAM // NIGHTSHOT 2000</p>
+          <p class="boot-sub">OPTICAL FISHEYE + IR MONOCHROME ENGINE</p>
+          <button id="btn-power" class="hw-btn primary">POWER ON [CAM]</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Painel de Controles Táteis -->
+    <div class="control-deck">
+      <!-- Linha 1: Sliders Ópticos & Sensor -->
+      <div class="sliders-rack">
+        <div class="control-group">
+          <div class="label-row">
+            <label for="fisheye-slider">FISHEYE</label>
+            <span id="val-fisheye" class="val-readout">65%</span>
+          </div>
+          <input type="range" id="fisheye-slider" min="0.0" max="1.0" step="0.01" value="0.65" />
+        </div>
+
+        <div class="control-group">
+          <div class="label-row">
+            <label for="ca-slider">ABERR. CROM.</label>
+            <span id="val-ca" class="val-readout">25%</span>
+          </div>
+          <input type="range" id="ca-slider" min="0.0" max="1.0" step="0.01" value="0.25" />
+        </div>
+
+        <div class="control-group">
+          <div class="label-row">
+            <label for="grain-slider">FILM GRAIN</label>
+            <span id="val-grain" class="val-readout">45%</span>
+          </div>
+          <input type="range" id="grain-slider" min="0.0" max="1.0" step="0.01" value="0.45" />
+        </div>
+
+        <div class="control-group">
+          <div class="label-row">
+            <label for="night-slider">NIGHT GREEN</label>
+            <span id="val-night" class="val-readout">85%</span>
+          </div>
+          <input type="range" id="night-slider" min="0.0" max="1.0" step="0.01" value="0.85" />
+        </div>
+      </div>
+
+      <!-- Linha 2: Hardware Switches (Flash IR + Resolução + Flip) -->
+      <div class="switches-rack">
+        <button id="btn-flash" class="hw-btn switch-btn" title="Lanterna / IR Light">
+          IR FLASH: OFF
+        </button>
+
+        <div class="select-wrapper">
+          <select id="res-select" class="hw-select" title="Resolução de Saída 16:9">
+            <option value="360">RES: 360p (640x360)</option>
+            <option value="480">RES: 480p (854x480)</option>
+            <option value="720" selected>RES: 720p (1280x720)</option>
+            <option value="1080">RES: 1080p (1920x1080)</option>
+            <option value="2160">RES: 4K (3840x2160)</option>
+          </select>
+        </div>
+
+        <button id="btn-flip" class="hw-btn" title="Alternar Câmera">CAM FLIP</button>
+      </div>
+
+      <!-- Linha 3: Transporte de Fita (REC / SAVE) -->
+      <div class="buttons-rack">
+        <button id="btn-rec" class="hw-btn rec-btn" title="Gravar Vídeo">
+          <span class="rec-dot"></span> REC
+        </button>
+        <a id="btn-download" class="hw-btn download-btn hidden" download="NIGHTSHOT_2000.mp4">SAVE TAPE</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Elemento de vídeo oculto (playsinline obrigatório no iOS Safari) -->
+  <video id="camera-feed" playsinline muted autoplay style="display:none;"></video>
+
+  <script src="shaders.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

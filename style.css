@@ -1,0 +1,293 @@
+:root {
+  --bg-chassis: #121412;
+  --lcd-green: #4dff73;
+  --lcd-glow: rgba(77, 255, 115, 0.55);
+  --rec-red: #ff2a2a;
+  --border-metal: #2b302b;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: 'Courier New', Courier, monospace;
+}
+
+body {
+  background-color: #050605;
+  color: var(--lcd-green);
+  height: 100dvh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.handycam-chassis {
+  width: 100%;
+  max-width: 960px;
+  height: 100%;
+  max-height: 100dvh;
+  background: linear-gradient(180deg, #1b1e1b 0%, #0d0f0d 100%);
+  border: 2px solid var(--border-metal);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px;
+  gap: 8px;
+}
+
+/* Container 16:9 travado sem achatamento */
+.viewfinder-container {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 56dvh;
+  margin: auto;
+  background: #000;
+  border: 3px solid #262b26;
+  box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.9);
+  overflow: hidden;
+}
+
+#gl-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+/* HUD Retrô Sony Handycam */
+.hud-overlay {
+  position: absolute;
+  inset: 0;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+  text-shadow: 0 0 6px var(--lcd-glow), 1px 1px 0 #000;
+  font-weight: bold;
+  letter-spacing: 0.8px;
+}
+
+.hud-top, .hud-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: clamp(10px, 2vw, 14px);
+}
+
+.hud-left, .hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-badge.standby {
+  color: var(--lcd-green);
+}
+
+.status-badge.recording {
+  color: var(--rec-red);
+  text-shadow: 0 0 8px rgba(255, 42, 42, 0.8);
+  animation: blink 1s infinite;
+}
+
+.nightshot-tag {
+  border: 1px solid var(--lcd-green);
+  padding: 2px 5px;
+  font-size: 0.82em;
+  background: rgba(0, 30, 5, 0.45);
+}
+
+.battery-icon {
+  border: 1px solid var(--lcd-green);
+  padding: 1px 4px;
+  font-size: 0.82em;
+}
+
+.hud-crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(77, 255, 115, 0.35);
+}
+
+.hud-telemetry {
+  display: flex;
+  gap: 8px;
+  font-size: 0.82em;
+}
+
+/* Tela de Boot */
+.start-screen {
+  position: absolute;
+  inset: 0;
+  background: rgba(4, 8, 4, 0.92);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 10;
+}
+
+.boot-box {
+  text-align: center;
+  border: 1px solid var(--lcd-green);
+  padding: 18px;
+  background: #070d07;
+}
+
+.boot-title {
+  font-size: 14px;
+  font-weight: bold;
+  margin-bottom: 6px;
+}
+
+.boot-sub {
+  font-size: 10px;
+  opacity: 0.8;
+  margin-bottom: 14px;
+}
+
+/* Painel de Controles Físicos */
+.control-deck {
+  background: #141714;
+  border: 1px solid #2c322c;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sliders-rack {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+}
+
+.label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.val-readout {
+  opacity: 0.85;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  width: 100%;
+  height: 6px;
+  background: #080a08;
+  border: 1px solid #354235;
+  outline: none;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  background: var(--lcd-green);
+  border: 1px solid #000;
+  cursor: pointer;
+}
+
+.switches-rack {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr 0.9fr;
+  gap: 6px;
+}
+
+.buttons-rack {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hw-btn, .hw-select {
+  background: #1f241f;
+  color: var(--lcd-green);
+  border: 1px solid #3c473c;
+  padding: 9px 6px;
+  font-size: 11px;
+  font-weight: bold;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+}
+
+.select-wrapper {
+  display: flex;
+}
+
+.hw-select {
+  width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+  text-align-last: center;
+}
+
+.hw-btn:active {
+  background: #0d100d;
+  transform: translateY(1px);
+}
+
+.flash-active {
+  background: #163d1e;
+  border-color: var(--lcd-green);
+  box-shadow: 0 0 8px rgba(77, 255, 115, 0.35);
+}
+
+.rec-btn {
+  flex: 1;
+  color: #ff6b6b;
+  border-color: #5c2828;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--rec-red);
+}
+
+.rec-btn.active {
+  background: #3a0d0d;
+  border-color: var(--rec-red);
+}
+
+.download-btn {
+  flex: 1;
+  background: #123318;
+  border-color: var(--lcd-green);
+  font-size: 12px;
+}
+
+.hidden {
+  display: none;
+}
+
+@keyframes blink {
+  50% { opacity: 0.2; }
+}
