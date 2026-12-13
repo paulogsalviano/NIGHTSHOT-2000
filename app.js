@@ -1393,21 +1393,79 @@ function patchWebmDuration(uint8, durationMs) {
   return false;
 }
 
+function patchMp4DurationBox(uint8, durationMs) {
+  // Atualiza campos de duração (mvhd / tkhd) em boxes MP4 padrão quando presentes
+  const textDecoder = new TextDecoder('latin1');
+  const fullStr = textDecoder.decode(uint8);
+  let updated = false;
+
+  // Procura 'mvhd' (Movie Header Box)
+  let idx = fullStr.indexOf('mvhd');
+  while (idx !== -1 && idx + 32 < uint8.length) {
+    const version = uint8[idx + 4];
+    const view = new DataView(uint8.buffer, uint8.byteOffset, uint8.byteLength);
+    if (version === 0 && idx + 24 <= uint8.length) {
+      const timeScale = view.getUint32(idx + 16, false) || 1000;
+      const durUnits = Math.max(1, Math.round((durationMs / 1000) * timeScale));
+      view.setUint32(idx + 20, durUnits, false);
+      updated = true;
+    } else if (version === 1 && idx + 40 <= uint8.length) {
+      const timeScale = view.getUint32(idx + 24, false) || 1000;
+      const durUnits = BigInt(Math.max(1, Math.round((durationMs / 1000) * timeScale)));
+      view.setBigUint64(idx + 28, durUnits, false);
+      updated = true;
+    }
+    idx = fullStr.indexOf('mvhd', idx + 4);
+  }
+
+  // Procura 'tkhd' (Track Header Box)
+  let tIdx = fullStr.indexOf('tkhd');
+  while (tIdx !== -1 && tIdx + 36 < uint8.length) {
+    const version = uint8[tIdx + 4];
+    const view = new DataView(uint8.buffer, uint8.byteOffset, uint8.byteLength);
+    if (version === 0 && tIdx + 28 <= uint8.length) {
+      // Para achar timeScale no mesmo moov/trak, usa 1000 se não houver mvhd próximo
+      const durUnits = Math.max(1, Math.round(durationMs));
+      const curDur = view.getUint32(tIdx + 24, false);
+      if (curDur > 0 && curDur < 0xffffffff) {
+        view.setUint32(tIdx + 24, durUnits, false);
+        updated = true;
+      }
+    } else if (version === 1 && tIdx + 44 <= uint8.length) {
+      const curDur = view.getBigUint64(tIdx + 36, false);
+      if (curDur > 0n) {
+        view.setBigUint64(tIdx + 36, BigInt(Math.max(1, Math.round(durationMs))), false);
+        updated = true;
+      }
+    }
+    tIdx = fullStr.indexOf('tkhd', tIdx + 4);
+  }
+
+  return updated;
+}
+
 async function normalizeRecordedVideoBlob(rawBlob, mimeType, recordedDurationMs) {
   const safeDurationMs = Math.max(100, Math.round(recordedDurationMs || 0));
   if (!rawBlob || rawBlob.size === 0) return rawBlob;
 
-  // Tenta embutir a duração real diretamente no cabeçalho WebM quando aplicável
-  if (mimeType && mimeType.includes('webm')) {
-    try {
-      const ab = await rawBlob.arrayBuffer();
-      const arr = new Uint8Array(ab);
+  const effectiveType = (rawBlob.type || mimeType || '').toLowerCase();
+
+  try {
+    const ab = await rawBlob.arrayBuffer();
+    const arr = new Uint8Array(ab);
+
+    if (effectiveType.includes('webm')) {
       const patched = patchWebmDuration(arr, safeDurationMs);
       if (patched) {
         return new Blob([arr], { type: rawBlob.type || mimeType });
       }
-    } catch (e) {}
-  }
+    } else if (effectiveType.includes('mp4')) {
+      const patchedMp4 = patchMp4DurationBox(arr, safeDurationMs);
+      if (patchedMp4) {
+        return new Blob([arr], { type: rawBlob.type || mimeType });
+      }
+    }
+  } catch (e) {}
 
   return rawBlob;
 }
@@ -1418,9 +1476,13 @@ function attachSafeDurationGuard(vidEl, expectedSeconds) {
 
   const enforceBounds = () => {
     try {
-      if (!isFinite(vidEl.duration) || vidEl.duration <= 0 || vidEl.duration > maxAllowedSec) {
-        if (vidEl.currentTime >= expectedSeconds) {
+      const reportedInvalid = !isFinite(vidEl.duration) || vidEl.duration <= 0 || vidEl.duration > maxAllowedSec;
+      if (reportedInvalid && vidEl.currentTime >= expectedSeconds) {
+        if (vidEl.loop) {
           vidEl.currentTime = 0;
+        } else {
+          vidEl.pause();
+          vidEl.currentTime = expectedSeconds;
         }
       }
     } catch (e) {}
