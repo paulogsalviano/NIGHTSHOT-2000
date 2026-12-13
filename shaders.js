@@ -54,21 +54,20 @@ const FRAGMENT_SHADER_SOURCE = `
     return corrected;
   }
 
-  // Fisheye redondo preservado, com curva suave sem estourar no topo/base (9:16)
+  // Fisheye redondo limpo sem estourar tan() nem criar anel/borda distorcida
   vec2 applyFisheye(vec2 normCoord, float strength, out float r) {
     r = length(normCoord);
     if (strength <= 0.001 || r <= 0.00001) {
       return normCoord;
     }
-    float power = mix(0.0, 1.45, strength);
-    float bind = 1.0;
+    float power = mix(0.0, 1.15, strength);
+    float rClamped = min(r, 1.0);
     float theta = atan(normCoord.y, normCoord.x);
-    float rSafe = min(r, 1.02);
-    float distortedR = tan(rSafe * power) / tan(bind * power);
-    distortedR = mix(rSafe, distortedR * 0.88, strength);
-    if (r > 1.02) {
-      float edgeVal = mix(1.02, (tan(1.02 * power) / tan(bind * power)) * 0.88, strength);
-      distortedR = edgeVal + (r - 1.02) * 0.65;
+    float distortedR = tan(rClamped * power) / tan(power);
+    distortedR = mix(rClamped, distortedR * 0.90, strength);
+    if (r > 1.0) {
+      float edgeVal = mix(1.0, 0.90, strength);
+      distortedR = edgeVal + (r - 1.0);
     }
     return vec2(cos(theta), sin(theta)) * distortedR;
   }
@@ -80,8 +79,8 @@ const FRAGMENT_SHADER_SOURCE = `
     }
     vec3 s = texture2D(u_image, uv).rgb;
     float l = max(max(s.r, s.g), s.b);
-    float knee = smoothstep(0.38, 0.88, l);
-    return s * knee * (0.45 + 0.55 * knee);
+    float knee = smoothstep(0.35, 0.85, l);
+    return s * knee * (0.5 + 0.5 * knee);
   }
 
   void main() {
@@ -96,7 +95,7 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 warpedNorm = vec2(warpedCircle.x, warpedCircle.y * aspect);
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
-    float lensRadius = mix(2.4, 1.04, u_fisheye);
+    float lensRadius = mix(2.4, 0.98, u_fisheye);
 
     if (u_fisheye > 0.05 && r > lensRadius) {
       gl_FragColor = vec4(0.01, 0.015, 0.01, 1.0);
@@ -137,15 +136,14 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 shiftedUV = vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY);
 
     // Aberração cromática contida para não criar borda colorida/esticada no topo e na base
-    float rCa = min(r, 1.05);
-    float caAmount = u_chromatic * 0.012 * (rCa * rCa) + glitchExtraCA;
+    float rCa = min(r, 1.0);
+    float caAmount = u_chromatic * 0.011 * (rCa * rCa) + glitchExtraCA;
     vec2 dir = normalize(warpedNorm + vec2(0.0001));
 
     vec2 uvR = getAspectCorrectedUV(shiftedUV + dir * caAmount);
     vec2 uvG = getAspectCorrectedUV(shiftedUV);
     vec2 uvB = getAspectCorrectedUV(shiftedUV - dir * caAmount);
 
-    // Usa clamp suave apenas no canal RGB para evitar cortes coloridos na borda
     float colR = texture2D(u_image, clamp(uvR, 0.002, 0.998)).r;
     float colG = texture2D(u_image, clamp(uvG, 0.002, 0.998)).g;
     float colB = texture2D(u_image, clamp(uvB, 0.002, 0.998)).b;
@@ -171,7 +169,7 @@ const FRAGMENT_SHADER_SOURCE = `
       bloomAccum /= 7.4;
     }
 
-    vec3 rawRGB = vec3(colR, colG, colB) + bloomAccum * (u_bloom * 2.8);
+    vec3 rawRGB = vec3(colR, colG, colB) + bloomAccum * (u_bloom * 3.0);
 
     float lumR = dot(rawRGB, vec3(0.45, 0.45, 0.10));
     float lumG = dot(rawRGB.gbr, vec3(0.55, 0.35, 0.10));
@@ -193,9 +191,9 @@ const FRAGMENT_SHADER_SOURCE = `
     vec3 nightshotColor = mix(neutralIR, greenPhosphor, u_nightLevel);
 
     // Estouro especular visível nas luzes com CCD Bloom alto
-    float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.4, 0.0, 1.0);
+    float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.6, 0.0, 1.0);
     vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
-    nightshotColor = mix(nightshotColor, blownHighlight, bloomCore * 0.82);
+    nightshotColor = mix(nightshotColor, blownHighlight, bloomCore * 0.85);
 
     // Ruído branco de fita nas faixas do glitch
     if (glitchBurstBand > 0.01) {
@@ -212,20 +210,9 @@ const FRAGMENT_SHADER_SOURCE = `
     float scanline = sin(v_texCoord.y * 640.0 * 3.14159) * (0.015 + u_grain * 0.02);
     nightshotColor -= scanline;
 
-    // Borda limpa e suave sem degrau esquisito
-    float edgeFade = 1.0 - smoothstep(lensRadius * 0.72, lensRadius, r);
-    nightshotColor *= mix(0.45, 1.0, edgeFade);
-
-    if (u_fisheye > 0.15) {
-      float rimBand = smoothstep(lensRadius - 0.04, lensRadius - 0.008, r) *
-                      (1.0 - smoothstep(lensRadius - 0.008, lensRadius, r));
-      float lightAngle = dot(normalize(circleCoord + 0.001), normalize(vec2(-0.7, 0.7)));
-      float glassFlare = pow(max(lightAngle, 0.0), 3.0) * rimBand * 0.38 * u_fisheye;
-      float innerRim = rimBand * 0.10 * u_fisheye;
-
-      vec3 rimTint = mix(vec3(0.6, 0.7, 0.65), vec3(0.15, 0.85, 0.35), u_nightLevel);
-      nightshotColor += rimTint * (glassFlare + innerRim);
-    }
+    // Vinheta limpa sem anel duplo nem borda distorcida
+    float edgeFade = 1.0 - smoothstep(lensRadius * 0.78, lensRadius, r);
+    nightshotColor *= mix(0.35, 1.0, edgeFade);
 
     gl_FragColor = vec4(clamp(nightshotColor, 0.0, 1.0), 1.0);
   }
