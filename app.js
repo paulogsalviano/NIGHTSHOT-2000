@@ -672,8 +672,115 @@ function formatFileSize(bytes) {
 }
 
 // ==========================================
-// 4. LISTA DE MÍDIAS, PRÉ-VISUALIZAÇÃO & DEL
+// 4. LISTA DE MÍDIAS, INDEXEDDB & ESTATÍSTICAS
 // ==========================================
+const storageUsedLabel = document.getElementById('storage-used-label');
+const storageQuotaLabel = document.getElementById('storage-quota-label');
+const storageBarFill = document.getElementById('storage-bar-fill');
+const storageStatusLabel = document.getElementById('storage-status-label');
+const storageWarnLabel = document.getElementById('storage-warn-label');
+
+let idbAvailable = true;
+
+function getGalleryTotalBytes() {
+  let total = 0;
+  for (let i = 0; i < capturedItems.length; i++) {
+    const bSize = capturedItems[i].blob && typeof capturedItems[i].blob.size === 'number'
+      ? capturedItems[i].blob.size
+      : (capturedItems[i].sizeBytes || 0);
+    total += bSize;
+  }
+  return total;
+}
+
+async function refreshStorageStatsUI() {
+  if (!storageUsedLabel || !storageQuotaLabel || !storageBarFill || !storageWarnLabel) return;
+
+  const galleryBytes = getGalleryTotalBytes();
+  const est = await getStorageEstimateStats(galleryBytes);
+
+  const effectiveUsed = est.browserUsageBytes !== null
+    ? Math.max(galleryBytes, est.browserUsageBytes)
+    : galleryBytes;
+
+  storageUsedLabel.textContent = `GAL: ${formatFileSize(galleryBytes)} (${capturedItems.length})`;
+
+  storageBarFill.classList.remove('warn', 'critical');
+  storageWarnLabel.classList.remove('critical', 'hidden');
+  if (storageStatusLabel) {
+    storageStatusLabel.classList.remove('warn', 'critical');
+  }
+
+  if (est.quotaBytes && est.quotaBytes > 0) {
+    const pct = Math.min(100, Math.max(0, (effectiveUsed / est.quotaBytes) * 100));
+    const freeBytes = Math.max(0, est.quotaBytes - effectiveUsed);
+    storageQuotaLabel.textContent = `LIVRE: ${formatFileSize(freeBytes)} / ${formatFileSize(est.quotaBytes)} (${pct.toFixed(1)}%)`;
+    storageBarFill.style.width = `${pct.toFixed(1)}%`;
+
+    if (pct >= 85) {
+      storageBarFill.classList.add('critical');
+      storageWarnLabel.classList.add('critical');
+      if (storageStatusLabel) {
+        storageStatusLabel.classList.add('critical');
+        storageStatusLabel.textContent = 'STATUS: CRÍTICO';
+      }
+      storageWarnLabel.textContent = 'LIMITE CRÍTICO: SALVE E APAGUE ITENS ANTIGOS (DEL / CLR ALL)';
+    } else if (pct >= 65) {
+      storageBarFill.classList.add('warn');
+      if (storageStatusLabel) {
+        storageStatusLabel.classList.add('warn');
+        storageStatusLabel.textContent = 'STATUS: PRÓXIMO DO LIMITE';
+      }
+      storageWarnLabel.textContent = 'ATENÇÃO: ARMAZENAMENTO PRÓXIMO DO LIMITE';
+    } else if (!idbAvailable) {
+      if (storageStatusLabel) {
+        storageStatusLabel.classList.add('warn');
+        storageStatusLabel.textContent = 'STATUS: SESSÃO';
+      }
+      storageWarnLabel.textContent = 'MODO SESSÃO: INDEXEDDB INDISPONÍVEL NESTE NAVEGADOR';
+    } else {
+      if (storageStatusLabel) {
+        storageStatusLabel.textContent = 'STATUS: NORMAL';
+      }
+      storageWarnLabel.classList.add('hidden');
+      storageWarnLabel.textContent = '';
+    }
+  } else {
+    storageQuotaLabel.textContent = 'COTA: N/D';
+    const softCapBytes = 250 * 1024 * 1024;
+    const pctSoft = Math.min(100, Math.max(2, (galleryBytes / softCapBytes) * 100));
+    storageBarFill.style.width = `${galleryBytes > 0 ? pctSoft.toFixed(1) : 0}%`;
+    if (galleryBytes >= softCapBytes * 0.85) {
+      storageBarFill.classList.add('critical');
+      storageWarnLabel.classList.add('critical');
+      if (storageStatusLabel) {
+        storageStatusLabel.classList.add('critical');
+        storageStatusLabel.textContent = 'STATUS: CRÍTICO';
+      }
+      storageWarnLabel.textContent = 'GALERIA PESADA: RECOMENDADO SALVAR E LIMPAR ITENS';
+    } else if (galleryBytes >= softCapBytes * 0.65) {
+      storageBarFill.classList.add('warn');
+      if (storageStatusLabel) {
+        storageStatusLabel.classList.add('warn');
+        storageStatusLabel.textContent = 'STATUS: PRÓXIMO DO LIMITE';
+      }
+      storageWarnLabel.textContent = 'GALERIA SUBINDO: ACOMPANHE O ESPAÇO EM SAVE';
+    } else if (!idbAvailable) {
+      if (storageStatusLabel) {
+        storageStatusLabel.classList.add('warn');
+        storageStatusLabel.textContent = 'STATUS: SESSÃO';
+      }
+      storageWarnLabel.textContent = 'MODO SESSÃO: INDEXEDDB INDISPONÍVEL NESTE NAVEGADOR';
+    } else {
+      if (storageStatusLabel) {
+        storageStatusLabel.textContent = 'STATUS: NORMAL';
+      }
+      storageWarnLabel.classList.add('hidden');
+      storageWarnLabel.textContent = '';
+    }
+  }
+}
+
 function updateSaveButtonCounter() {
   const count = capturedItems.length;
   btnSaveOpen.textContent = `SAVE (${count})`;
@@ -683,6 +790,7 @@ function updateSaveButtonCounter() {
   } else {
     btnSaveOpen.classList.add('hidden');
   }
+  refreshStorageStatsUI();
 }
 
 function findMediaItemById(id) {
@@ -791,7 +899,7 @@ function closePreviewModal() {
   checkCameraAfterMediaOrReturn();
 }
 
-function deleteMediaItemById(itemId) {
+async function deleteMediaItemById(itemId) {
   const idx = capturedItems.findIndex(item => item.id === itemId);
   if (idx === -1) return;
 
@@ -800,6 +908,10 @@ function deleteMediaItemById(itemId) {
   if (removed.thumbUrl && removed.thumbUrl !== removed.url) {
     URL.revokeObjectURL(removed.thumbUrl);
   }
+
+  try {
+    await idbDeleteMediaRecord(itemId);
+  } catch (e) {}
 
   updateSaveButtonCounter();
   renderMediaList();
@@ -899,6 +1011,7 @@ function renderMediaList() {
 
 function openMediaModal() {
   renderMediaList();
+  refreshStorageStatsUI();
   mediaModal.classList.remove('hidden');
 }
 
@@ -938,30 +1051,81 @@ function triggerSingleDownload(item) {
   }, 350);
 }
 
+async function buildMediaEntryFromRecord(rec) {
+  if (!rec || !rec.blob) return null;
+  const url = URL.createObjectURL(rec.blob);
+  const thumbUrl = rec.type === 'video' ? await createVideoThumbnailUrl(url) : url;
+  return {
+    id: rec.id,
+    type: rec.type,
+    filename: rec.filename,
+    blob: rec.blob,
+    sizeBytes: rec.blob.size || 0,
+    url,
+    thumbUrl,
+    dateStr: rec.dateStr,
+    timeStr: rec.timeStr,
+    sizeStr: rec.sizeStr || formatFileSize(rec.blob.size || 0),
+    durationSec: rec.durationSec || null,
+    createdAt: rec.createdAt || Date.now()
+  };
+}
+
+async function restorePersistedMedia() {
+  try {
+    const records = await idbGetAllMediaRecords();
+    idbAvailable = true;
+    for (let i = 0; i < records.length; i++) {
+      const entry = await buildMediaEntryFromRecord(records[i]);
+      if (entry && !findMediaItemById(entry.id)) {
+        capturedItems.push(entry);
+      }
+    }
+    updateSaveButtonCounter();
+    if (!mediaModal.classList.contains('hidden')) {
+      renderMediaList();
+    }
+  } catch (e) {
+    idbAvailable = false;
+    refreshStorageStatsUI();
+  }
+}
+
 async function addCapturedMedia(type, blob, filename) {
   if (!blob) return;
   const nowDate = new Date();
   const { dateStr, timeStr } = formatDateAndTime(nowDate);
   const sizeStr = formatFileSize(blob.size);
-  const url = URL.createObjectURL(blob);
-  const thumbUrl = type === 'video' ? await createVideoThumbnailUrl(url) : url;
+  const createdAt = Date.now();
+  const id = `${createdAt}_${Math.random().toString(36).slice(2, 7)}`;
 
   const durationSec = type === 'video' && lastRecDurationMs > 0
     ? Math.max(0.1, Number((lastRecDurationMs / 1000).toFixed(1)))
     : null;
 
-  capturedItems.push({
-    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  const record = {
+    id,
     type,
     filename,
     blob,
-    url,
-    thumbUrl,
     dateStr,
     timeStr,
     sizeStr,
-    durationSec
-  });
+    durationSec,
+    createdAt
+  };
+
+  try {
+    await idbSaveMediaRecord(record);
+    idbAvailable = true;
+  } catch (e) {
+    idbAvailable = false;
+  }
+
+  const entry = await buildMediaEntryFromRecord(record);
+  if (entry) {
+    capturedItems.push(entry);
+  }
 
   updateSaveButtonCounter();
   if (!mediaModal.classList.contains('hidden')) {
@@ -969,7 +1133,7 @@ async function addCapturedMedia(type, blob, filename) {
   }
 }
 
-function clearAllCapturedMedia() {
+async function clearAllCapturedMedia() {
   if (!previewModal.classList.contains('hidden')) {
     closePreviewModal();
   }
@@ -980,6 +1144,11 @@ function clearAllCapturedMedia() {
       URL.revokeObjectURL(item.thumbUrl);
     }
   }
+
+  try {
+    await idbClearAllMediaRecords();
+  } catch (e) {}
+
   updateSaveButtonCounter();
   renderMediaList();
 }
@@ -1747,6 +1916,9 @@ const now = new Date();
 const months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 hudDate.textContent = `${String(now.getDate()).padStart(2, '0')} ${months[now.getMonth()]} 2000`;
 syncLandscapeHudTexts();
+
+restorePersistedMedia();
+refreshStorageStatsUI();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

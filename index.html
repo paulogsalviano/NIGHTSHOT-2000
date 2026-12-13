@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.41</title>
+  <title>NIGHTSHOT 2000 // V2.43</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=241" />
+  <link rel="stylesheet" href="style.css?v=243" />
 </head>
 <body>
   <div class="handycam-chassis">
@@ -73,7 +73,7 @@
         <div class="boot-box">
           <p class="boot-title">NIGHTSHOT - 2000 // PAULOGSALVIANO HANDYCAM</p>
           <p class="boot-sub">Full HD [IR] Nightvision + Heatmap</p>
-          <p class="boot-ver">v2.41</p>
+          <p class="boot-ver">v2.43</p>
           <button id="btn-power" class="hw-btn primary">POWER ON [CAM]</button>
         </div>
       </div>
@@ -184,6 +184,19 @@
           <button id="btn-close-modal" class="hw-btn close-btn" title="Fechar lista">X</button>
         </div>
       </div>
+      <div id="storage-stats" class="storage-stats">
+        <div class="storage-stats-top">
+          <span id="storage-used-label">GAL: 0 B (0)</span>
+          <span id="storage-quota-label">LIVRE: --</span>
+        </div>
+        <div class="storage-bar-track">
+          <div id="storage-bar-fill" class="storage-bar-fill" style="width: 0%;"></div>
+        </div>
+        <div class="storage-stats-bottom">
+          <span id="storage-status-label" class="storage-status-label">STATUS: NORMAL</span>
+          <span id="storage-warn-label" class="storage-warn-label hidden"></span>
+        </div>
+      </div>
       <div id="media-list" class="media-list"></div>
     </div>
   </div>
@@ -207,7 +220,8 @@
   <!-- Elemento de vídeo oculto (playsinline obrigatório no iOS Safari) -->
   <video id="camera-feed" playsinline muted autoplay style="display:none;"></video>
 
-  <script src="shaders.js?v=241"></script>
-  <script src="app.js?v=241"></script>
+  <script src="shaders.js?v=243"></script>
+  <script src="mediaDb.js?v=243"></script>
+  <script src="app.js?v=243"></script>
 </body>
 </html>

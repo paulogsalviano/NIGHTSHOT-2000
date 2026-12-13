@@ -684,3 +684,76 @@ input[type="range"]::-moz-range-thumb {
 @keyframes blink {
   50% { opacity: 0.2; }
 }
+
+/* Estatísticas de Armazenamento IndexedDB na Aba SAVE */
+.storage-stats {
+  padding: 6px 10px;
+  background: #101510;
+  border-bottom: 1px solid #283528;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-stats-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: #b7f5c4;
+}
+
+.storage-bar-track {
+  width: 100%;
+  height: 7px;
+  background: #060806;
+  border: 1px solid #354735;
+  overflow: hidden;
+}
+
+.storage-bar-fill {
+  height: 100%;
+  background: var(--lcd-green);
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.storage-bar-fill.warn {
+  background: #ffbd59;
+}
+
+.storage-bar-fill.critical {
+  background: var(--rec-red);
+}
+
+.storage-warn-label {
+  font-size: 9px;
+  font-weight: bold;
+  color: #ff9c42;
+}
+
+.storage-warn-label.critical {
+  color: #ff6b6b;
+}
+
+.storage-stats-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 9px;
+}
+
+.storage-status-label {
+  font-weight: bold;
+  color: var(--lcd-green);
+}
+
+.storage-status-label.warn {
+  color: #ffbd59;
+}
+
+.storage-status-label.critical {
+  color: #ff6b6b;
+}
