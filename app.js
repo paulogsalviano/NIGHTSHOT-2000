@@ -23,14 +23,14 @@ const btnClearAll = document.getElementById('btn-clear-all');
 
 // Sliders & Readouts
 const fisheyeSlider = document.getElementById('fisheye-slider');
-const caSlider = document.getElementById('ca-slider');
+const zoomSlider = document.getElementById('zoom-slider');
 const grainSlider = document.getElementById('grain-slider');
 const nightSlider = document.getElementById('night-slider');
 const bloomSlider = document.getElementById('bloom-slider');
 const glitchSlider = document.getElementById('glitch-slider');
 
 const valFisheye = document.getElementById('val-fisheye');
-const valCa = document.getElementById('val-ca');
+const valZoom = document.getElementById('val-zoom');
 const valGrain = document.getElementById('val-grain');
 const valNight = document.getElementById('val-night');
 const valBloom = document.getElementById('val-bloom');
@@ -43,7 +43,7 @@ const hudResLabel = document.getElementById('hud-res-label');
 const hudWakeStatus = document.getElementById('hud-wake-status');
 const hudFlashState = document.getElementById('hud-flash-state');
 const hudFisheyeVal = document.getElementById('hud-fisheye-val');
-const hudCaVal = document.getElementById('hud-ca-val');
+const hudZoomVal = document.getElementById('hud-zoom-val');
 const hudGrainVal = document.getElementById('hud-grain-val');
 const hudBloomVal = document.getElementById('hud-bloom-val');
 const hudDate = document.getElementById('hud-date');
@@ -74,11 +74,11 @@ const RESOLUTIONS = {
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v1';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v2';
 
 const DEFAULT_SETTINGS = {
   fisheye: 0.65,
-  chromatic: 0.25,
+  zoom: 1.0,
   grain: 0.45,
   nightLevel: 0.85,
   bloom: 0.60,
@@ -93,7 +93,7 @@ function loadSavedSettings() {
     const parsed = JSON.parse(raw);
     return {
       fisheye: typeof parsed.fisheye === 'number' ? parsed.fisheye : DEFAULT_SETTINGS.fisheye,
-      chromatic: typeof parsed.chromatic === 'number' ? parsed.chromatic : DEFAULT_SETTINGS.chromatic,
+      zoom: typeof parsed.zoom === 'number' ? Math.min(3.0, Math.max(1.0, parsed.zoom)) : DEFAULT_SETTINGS.zoom,
       grain: typeof parsed.grain === 'number' ? parsed.grain : DEFAULT_SETTINGS.grain,
       nightLevel: typeof parsed.nightLevel === 'number' ? parsed.nightLevel : DEFAULT_SETTINGS.nightLevel,
       bloom: typeof parsed.bloom === 'number' ? parsed.bloom : DEFAULT_SETTINGS.bloom,
@@ -109,7 +109,7 @@ function saveSettings() {
   try {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({
       fisheye: params.fisheye,
-      chromatic: params.chromatic,
+      zoom: params.zoom,
       grain: params.grain,
       nightLevel: params.nightLevel,
       bloom: params.bloom,
@@ -124,7 +124,7 @@ let currentResKey = savedSettings.resKey;
 
 const params = {
   fisheye: savedSettings.fisheye,
-  chromatic: savedSettings.chromatic,
+  zoom: savedSettings.zoom,
   grain: savedSettings.grain,
   nightLevel: savedSettings.nightLevel,
   bloom: savedSettings.bloom,
@@ -134,7 +134,7 @@ const params = {
 
 function syncControlsFromParams() {
   fisheyeSlider.value = params.fisheye;
-  caSlider.value = params.chromatic;
+  zoomSlider.value = params.zoom;
   grainSlider.value = params.grain;
   nightSlider.value = params.nightLevel;
   bloomSlider.value = params.bloom;
@@ -142,14 +142,14 @@ function syncControlsFromParams() {
   resSelect.value = currentResKey;
 
   valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
-  valCa.textContent = `${Math.round(params.chromatic * 100)}%`;
+  valZoom.textContent = `${params.zoom.toFixed(1)}x`;
   valGrain.textContent = `${Math.round(params.grain * 100)}%`;
   valNight.textContent = `${Math.round(params.nightLevel * 100)}%`;
   valBloom.textContent = `${Math.round(params.bloom * 100)}%`;
   valGlitch.textContent = `${Math.round(params.glitchAmount * 100)}%`;
 
   hudFisheyeVal.textContent = `LENS:${params.fisheye.toFixed(2)}`;
-  hudCaVal.textContent = `CA:${params.chromatic.toFixed(2)}`;
+  hudZoomVal.textContent = `Z:${params.zoom.toFixed(1)}x`;
   hudGrainVal.textContent = `GRN:${params.grain.toFixed(2)}`;
   hudBloomVal.textContent = `BLM:${params.bloom.toFixed(2)}`;
 }
@@ -175,7 +175,6 @@ function updateGlitchState(nowMs) {
   if (glitchState.isBursting) {
     if (nowMs >= glitchState.burstEndTime) {
       glitchState.isBursting = false;
-      // Intervalo aleatório entre rajadas (mais curto se o slider estiver alto, entre ~1.5s e ~7.5s)
       const minGap = 1400 + (1.0 - params.glitchAmount) * 2600;
       const randomGap = Math.random() * (2800 + (1.0 - params.glitchAmount) * 4200);
       glitchState.nextBurstTime = nowMs + minGap + randomGap;
@@ -186,7 +185,6 @@ function updateGlitchState(nowMs) {
     if (nowMs >= glitchState.nextBurstTime) {
       glitchState.isBursting = true;
       glitchState.seed = Math.random() * 100.0;
-      // Duração curta de falha analógica: 120ms a 420ms
       const burstDuration = 120 + Math.random() * (180 + params.glitchAmount * 160);
       glitchState.burstEndTime = nowMs + burstDuration;
       return params.glitchAmount;
@@ -445,7 +443,7 @@ const uResolution = gl.getUniformLocation(program, 'u_resolution');
 const uVideoRes = gl.getUniformLocation(program, 'u_videoRes');
 const uTime = gl.getUniformLocation(program, 'u_time');
 const uFisheye = gl.getUniformLocation(program, 'u_fisheye');
-const uChromatic = gl.getUniformLocation(program, 'u_chromatic');
+const uZoom = gl.getUniformLocation(program, 'u_zoom');
 const uGrain = gl.getUniformLocation(program, 'u_grain');
 const uNightLevel = gl.getUniformLocation(program, 'u_nightLevel');
 const uBloom = gl.getUniformLocation(program, 'u_bloom');
@@ -564,7 +562,7 @@ function drawFrame() {
     gl.uniform2f(uVideoRes, video.videoWidth || canvas.width, video.videoHeight || canvas.height);
     gl.uniform1f(uTime, (nowMs - startTime) * 0.001);
     gl.uniform1f(uFisheye, params.fisheye);
-    gl.uniform1f(uChromatic, params.chromatic);
+    gl.uniform1f(uZoom, params.zoom);
     gl.uniform1f(uGrain, params.grain);
     gl.uniform1f(uNightLevel, params.nightLevel);
     gl.uniform1f(uBloom, params.bloom);
@@ -767,10 +765,10 @@ fisheyeSlider.addEventListener('input', (e) => {
   saveSettings();
 });
 
-caSlider.addEventListener('input', (e) => {
-  params.chromatic = parseFloat(e.target.value);
-  valCa.textContent = `${Math.round(params.chromatic * 100)}%`;
-  hudCaVal.textContent = `CA:${params.chromatic.toFixed(2)}`;
+zoomSlider.addEventListener('input', (e) => {
+  params.zoom = parseFloat(e.target.value);
+  valZoom.textContent = `${params.zoom.toFixed(1)}x`;
+  hudZoomVal.textContent = `Z:${params.zoom.toFixed(1)}x`;
   saveSettings();
 });
 

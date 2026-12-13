@@ -16,7 +16,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform vec2 u_videoRes;       // Resolução real do sensor da câmera
   uniform float u_time;          // Tempo contínuo
   uniform float u_fisheye;       // 0.0 a 1.0 (intensidade da lente)
-  uniform float u_chromatic;     // 0.0 a 1.0 (aberração cromática)
+  uniform float u_zoom;          // 1.0 a 3.0 (zoom digital progressivo)
   uniform float u_grain;         // 0.0 a 1.0 (intensidade da granulação)
   uniform float u_nightLevel;    // 0.0 a 1.0 (intensidade do fósforo verde NightShot)
   uniform float u_bloom;         // 0.0 a 1.0 (CCD Bloom / estouro de luz analógico)
@@ -47,7 +47,8 @@ const FRAGMENT_SHADER_SOURCE = `
       scale.y = videoAspect / canvasAspect;
     }
 
-    vec2 corrected = (uv - 0.5) * scale + 0.5;
+    vec2 zoomed = (uv - 0.5) / max(u_zoom, 1.0) + 0.5;
+    vec2 corrected = (zoomed - 0.5) * scale + 0.5;
     if (u_mirror > 0.5) {
       corrected.x = 1.0 - corrected.x;
     }
@@ -103,7 +104,6 @@ const FRAGMENT_SHADER_SOURCE = `
     float glitchShiftX = 0.0;
     float glitchRollY = 0.0;
     float glitchBurstBand = 0.0;
-    float glitchExtraCA = 0.0;
 
     if (u_glitchActive > 0.001) {
       float tStep = floor(u_time * 24.0);
@@ -124,24 +124,13 @@ const FRAGMENT_SHADER_SOURCE = `
       if (vJitter > 0.68) {
         glitchRollY = (vJitter - 0.84) * 0.012 * u_glitchActive;
       }
-
-      glitchExtraCA = 0.006 * u_glitchActive * (0.4 + glitchBurstBand);
     }
 
     vec2 shiftedUV = vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY);
+    vec2 sampleUV = getAspectCorrectedUV(shiftedUV);
+    vec2 clampedUV = clamp(sampleUV, 0.003, 0.997);
 
-    // Aberração cromática contida para não criar borda esticada
-    float rNorm = clamp(r / max(lensRadius, 0.001), 0.0, 1.0);
-    float caAmount = u_chromatic * 0.010 * (rNorm * rNorm) + glitchExtraCA;
-    vec2 dir = normalize(warpedNorm + vec2(0.0001));
-
-    vec2 uvR = getAspectCorrectedUV(shiftedUV + dir * caAmount);
-    vec2 uvG = getAspectCorrectedUV(shiftedUV);
-    vec2 uvB = getAspectCorrectedUV(shiftedUV - dir * caAmount);
-
-    float colR = texture2D(u_image, clamp(uvR, 0.003, 0.997)).r;
-    float colG = texture2D(u_image, clamp(uvG, 0.003, 0.997)).g;
-    float colB = texture2D(u_image, clamp(uvB, 0.003, 0.997)).b;
+    vec3 baseSample = texture2D(u_image, clampedUV).rgb;
 
     // =========================================================
     // 2. CCD BLOOM ANALÓGICO (Estouro de luzes e halo analógico visível)
@@ -151,20 +140,20 @@ const FRAGMENT_SHADER_SOURCE = `
       vec2 step1 = vec2(0.006, 0.006) * mix(0.5, 1.8, u_bloom);
       vec2 step2 = vec2(0.014, 0.014) * mix(0.5, 2.2, u_bloom);
 
-      bloomAccum += sampleBloomTap(uvG + vec2( step1.x,  0.0));
-      bloomAccum += sampleBloomTap(uvG + vec2(-step1.x,  0.0));
-      bloomAccum += sampleBloomTap(uvG + vec2( 0.0,  step1.y));
-      bloomAccum += sampleBloomTap(uvG + vec2( 0.0, -step1.y));
+      bloomAccum += sampleBloomTap(clampedUV + vec2( step1.x,  0.0));
+      bloomAccum += sampleBloomTap(clampedUV + vec2(-step1.x,  0.0));
+      bloomAccum += sampleBloomTap(clampedUV + vec2( 0.0,  step1.y));
+      bloomAccum += sampleBloomTap(clampedUV + vec2( 0.0, -step1.y));
 
-      bloomAccum += sampleBloomTap(uvG + vec2( step2.x,  step2.y)) * 0.85;
-      bloomAccum += sampleBloomTap(uvG + vec2(-step2.x,  step2.y)) * 0.85;
-      bloomAccum += sampleBloomTap(uvG + vec2( step2.x, -step2.y)) * 0.85;
-      bloomAccum += sampleBloomTap(uvG + vec2(-step2.x, -step2.y)) * 0.85;
+      bloomAccum += sampleBloomTap(clampedUV + vec2( step2.x,  step2.y)) * 0.85;
+      bloomAccum += sampleBloomTap(clampedUV + vec2(-step2.x,  step2.y)) * 0.85;
+      bloomAccum += sampleBloomTap(clampedUV + vec2( step2.x, -step2.y)) * 0.85;
+      bloomAccum += sampleBloomTap(clampedUV + vec2(-step2.x, -step2.y)) * 0.85;
 
       bloomAccum /= 7.4;
     }
 
-    vec3 rawRGB = vec3(colR, colG, colB) + bloomAccum * (u_bloom * 2.9);
+    vec3 rawRGB = baseSample + bloomAccum * (u_bloom * 2.9);
 
     float lumR = dot(rawRGB, vec3(0.45, 0.45, 0.10));
     float lumG = dot(rawRGB.gbr, vec3(0.55, 0.35, 0.10));
