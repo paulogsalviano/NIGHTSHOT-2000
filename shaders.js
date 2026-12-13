@@ -16,7 +16,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform vec2 u_videoRes;       // Resolução real do sensor da câmera
   uniform float u_time;          // Tempo contínuo
   uniform float u_fisheye;       // 0.0 a 1.0 (intensidade da lente)
-  uniform float u_zoom;          // 1.0 a 3.0 (zoom digital progressivo)
+  uniform float u_zoom;          // 1.0 a 8.0 (zoom digital progressivo)
   uniform float u_grain;         // 0.0 a 1.0 (intensidade da granulação)
   uniform float u_nightLevel;    // 0.0 a 1.0 (intensidade do fósforo verde NightShot)
   uniform float u_bloom;         // 0.0 a 1.0 (CCD Bloom / estouro de luz analógico)

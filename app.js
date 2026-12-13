@@ -21,20 +21,20 @@ const mediaListEl = document.getElementById('media-list');
 const btnCloseModal = document.getElementById('btn-close-modal');
 const btnClearAll = document.getElementById('btn-clear-all');
 
-// Sliders & Readouts
-const fisheyeSlider = document.getElementById('fisheye-slider');
-const zoomSlider = document.getElementById('zoom-slider');
-const grainSlider = document.getElementById('grain-slider');
+// Sliders & Readouts (ordem: 1 Night mode, 2 Film grain, 3 CCD bloom, 4 Glitch, 5 Fisheye, 6 Zoom)
 const nightSlider = document.getElementById('night-slider');
+const grainSlider = document.getElementById('grain-slider');
 const bloomSlider = document.getElementById('bloom-slider');
 const glitchSlider = document.getElementById('glitch-slider');
+const fisheyeSlider = document.getElementById('fisheye-slider');
+const zoomSlider = document.getElementById('zoom-slider');
 
-const valFisheye = document.getElementById('val-fisheye');
-const valZoom = document.getElementById('val-zoom');
-const valGrain = document.getElementById('val-grain');
 const valNight = document.getElementById('val-night');
+const valGrain = document.getElementById('val-grain');
 const valBloom = document.getElementById('val-bloom');
 const valGlitch = document.getElementById('val-glitch');
+const valFisheye = document.getElementById('val-fisheye');
+const valZoom = document.getElementById('val-zoom');
 
 // HUD
 const recIndicator = document.getElementById('rec-indicator');
@@ -74,15 +74,15 @@ const RESOLUTIONS = {
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v2';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v3';
 
 const DEFAULT_SETTINGS = {
-  fisheye: 0.65,
-  zoom: 1.0,
-  grain: 0.45,
   nightLevel: 0.85,
+  grain: 0.45,
   bloom: 0.60,
   glitchAmount: 0.40,
+  fisheye: 0.65,
+  zoom: 1.0,
   resKey: '720'
 };
 
@@ -92,12 +92,12 @@ function loadSavedSettings() {
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw);
     return {
-      fisheye: typeof parsed.fisheye === 'number' ? parsed.fisheye : DEFAULT_SETTINGS.fisheye,
-      zoom: typeof parsed.zoom === 'number' ? Math.min(3.0, Math.max(1.0, parsed.zoom)) : DEFAULT_SETTINGS.zoom,
-      grain: typeof parsed.grain === 'number' ? parsed.grain : DEFAULT_SETTINGS.grain,
       nightLevel: typeof parsed.nightLevel === 'number' ? parsed.nightLevel : DEFAULT_SETTINGS.nightLevel,
+      grain: typeof parsed.grain === 'number' ? parsed.grain : DEFAULT_SETTINGS.grain,
       bloom: typeof parsed.bloom === 'number' ? parsed.bloom : DEFAULT_SETTINGS.bloom,
       glitchAmount: typeof parsed.glitchAmount === 'number' ? parsed.glitchAmount : DEFAULT_SETTINGS.glitchAmount,
+      fisheye: typeof parsed.fisheye === 'number' ? parsed.fisheye : DEFAULT_SETTINGS.fisheye,
+      zoom: typeof parsed.zoom === 'number' ? Math.min(8.0, Math.max(1.0, parsed.zoom)) : DEFAULT_SETTINGS.zoom,
       resKey: parsed.resKey && RESOLUTIONS[parsed.resKey] ? parsed.resKey : DEFAULT_SETTINGS.resKey
     };
   } catch (e) {
@@ -108,12 +108,12 @@ function loadSavedSettings() {
 function saveSettings() {
   try {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({
-      fisheye: params.fisheye,
-      zoom: params.zoom,
-      grain: params.grain,
       nightLevel: params.nightLevel,
+      grain: params.grain,
       bloom: params.bloom,
       glitchAmount: params.glitchAmount,
+      fisheye: params.fisheye,
+      zoom: params.zoom,
       resKey: currentResKey
     }));
   } catch (e) {}
@@ -123,30 +123,30 @@ const savedSettings = loadSavedSettings();
 let currentResKey = savedSettings.resKey;
 
 const params = {
-  fisheye: savedSettings.fisheye,
-  zoom: savedSettings.zoom,
-  grain: savedSettings.grain,
   nightLevel: savedSettings.nightLevel,
+  grain: savedSettings.grain,
   bloom: savedSettings.bloom,
   glitchAmount: savedSettings.glitchAmount,
+  fisheye: savedSettings.fisheye,
+  zoom: savedSettings.zoom,
   mirror: 0.0
 };
 
 function syncControlsFromParams() {
-  fisheyeSlider.value = params.fisheye;
-  zoomSlider.value = params.zoom;
-  grainSlider.value = params.grain;
   nightSlider.value = params.nightLevel;
+  grainSlider.value = params.grain;
   bloomSlider.value = params.bloom;
   glitchSlider.value = params.glitchAmount;
+  fisheyeSlider.value = params.fisheye;
+  zoomSlider.value = params.zoom;
   resSelect.value = currentResKey;
 
-  valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
-  valZoom.textContent = `${params.zoom.toFixed(1)}x`;
-  valGrain.textContent = `${Math.round(params.grain * 100)}%`;
   valNight.textContent = `${Math.round(params.nightLevel * 100)}%`;
+  valGrain.textContent = `${Math.round(params.grain * 100)}%`;
   valBloom.textContent = `${Math.round(params.bloom * 100)}%`;
   valGlitch.textContent = `${Math.round(params.glitchAmount * 100)}%`;
+  valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
+  valZoom.textContent = `${params.zoom.toFixed(1)}x`;
 
   hudFisheyeVal.textContent = `LENS:${params.fisheye.toFixed(2)}`;
   hudZoomVal.textContent = `Z:${params.zoom.toFixed(1)}x`;
@@ -758,17 +758,9 @@ mediaModal.addEventListener('click', (e) => {
   }
 });
 
-fisheyeSlider.addEventListener('input', (e) => {
-  params.fisheye = parseFloat(e.target.value);
-  valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
-  hudFisheyeVal.textContent = `LENS:${params.fisheye.toFixed(2)}`;
-  saveSettings();
-});
-
-zoomSlider.addEventListener('input', (e) => {
-  params.zoom = parseFloat(e.target.value);
-  valZoom.textContent = `${params.zoom.toFixed(1)}x`;
-  hudZoomVal.textContent = `Z:${params.zoom.toFixed(1)}x`;
+nightSlider.addEventListener('input', (e) => {
+  params.nightLevel = parseFloat(e.target.value);
+  valNight.textContent = `${Math.round(params.nightLevel * 100)}%`;
   saveSettings();
 });
 
@@ -776,12 +768,6 @@ grainSlider.addEventListener('input', (e) => {
   params.grain = parseFloat(e.target.value);
   valGrain.textContent = `${Math.round(params.grain * 100)}%`;
   hudGrainVal.textContent = `GRN:${params.grain.toFixed(2)}`;
-  saveSettings();
-});
-
-nightSlider.addEventListener('input', (e) => {
-  params.nightLevel = parseFloat(e.target.value);
-  valNight.textContent = `${Math.round(params.nightLevel * 100)}%`;
   saveSettings();
 });
 
@@ -795,6 +781,20 @@ bloomSlider.addEventListener('input', (e) => {
 glitchSlider.addEventListener('input', (e) => {
   params.glitchAmount = parseFloat(e.target.value);
   valGlitch.textContent = `${Math.round(params.glitchAmount * 100)}%`;
+  saveSettings();
+});
+
+fisheyeSlider.addEventListener('input', (e) => {
+  params.fisheye = parseFloat(e.target.value);
+  valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
+  hudFisheyeVal.textContent = `LENS:${params.fisheye.toFixed(2)}`;
+  saveSettings();
+});
+
+zoomSlider.addEventListener('input', (e) => {
+  params.zoom = parseFloat(e.target.value);
+  valZoom.textContent = `${params.zoom.toFixed(1)}x`;
+  hudZoomVal.textContent = `Z:${params.zoom.toFixed(1)}x`;
   saveSettings();
 });
 
