@@ -89,7 +89,7 @@ html, body {
   transition: none;
 }
 
-/* Camada HUD Retrô Sony Handycam */
+/* Camada HUD Retrô Sony Handycam: adapta-se ao visor sem rotacionar o container */
 .hud-overlay {
   position: absolute;
   inset: 0;
@@ -102,20 +102,11 @@ html, body {
   font-weight: bold;
   letter-spacing: 0.3px;
   z-index: 4;
-  transform-origin: center center;
-  transition: transform 0.2s ease, width 0.2s ease, height 0.2s ease;
 }
 
-/* Quando o HUD/efeitos estão em orientação horizontal (para gravações 16:9 deitadas) */
+/* Modo 16:9: o HUD continua encaixado dentro do visor sem rotacionar a caixa */
 .hud-overlay.hud-landscape {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  inset: auto;
-  width: 177.7778%;
-  height: 56.25%;
-  transform: translate(-50%, -50%) rotate(90deg);
-  padding: 8px 12px;
+  padding: 12px 10px;
 }
 
 .hud-top, .hud-bottom {
@@ -126,11 +117,6 @@ html, body {
   width: 100%;
   font-size: clamp(8px, 2.1vw, 11px);
   white-space: nowrap;
-}
-
-.hud-overlay.hud-landscape .hud-top,
-.hud-overlay.hud-landscape .hud-bottom {
-  font-size: clamp(9px, 2.0vw, 11px);
 }
 
 .hud-left, .hud-right {
@@ -155,31 +141,6 @@ html, body {
   padding: 1px 3px;
   font-size: 0.78em;
   background: rgba(0, 30, 5, 0.5);
-}
-
-.hud-orient-btn {
-  pointer-events: auto;
-  background: rgba(12, 26, 14, 0.85);
-  color: var(--lcd-green);
-  border: 1px solid var(--lcd-green);
-  padding: 1px 4px;
-  font-size: 0.78em;
-  font-weight: bold;
-  cursor: pointer;
-  line-height: 1.2;
-  text-shadow: none;
-  box-shadow: 0 0 5px rgba(77, 255, 115, 0.25);
-}
-
-.hud-orient-btn:active {
-  background: #1b4221;
-}
-
-.hud-orient-btn.landscape-active {
-  background: rgba(45, 22, 10, 0.9);
-  border-color: #ffbd59;
-  color: #ffd38a;
-  box-shadow: 0 0 6px rgba(255, 189, 89, 0.35);
 }
 
 .hud-crosshair {
@@ -316,8 +277,8 @@ input[type="range"]::-moz-range-thumb {
 
 .switches-rack {
   display: grid;
-  grid-template-columns: 1fr 1.25fr 0.82fr 0.98fr;
-  gap: 4px;
+  grid-template-columns: 0.92fr 1.18fr 0.86fr 0.78fr 0.92fr;
+  gap: 3px;
 }
 
 .buttons-rack {
@@ -330,8 +291,8 @@ input[type="range"]::-moz-range-thumb {
   background: #1f241f;
   color: var(--lcd-green);
   border: 1px solid #3c473c;
-  padding: 6px 4px;
-  font-size: 10px;
+  padding: 6px 3px;
+  font-size: 9.5px;
   font-weight: bold;
   text-align: center;
   text-decoration: none;
@@ -361,6 +322,13 @@ input[type="range"]::-moz-range-thumb {
   background: #163d1e;
   border-color: var(--lcd-green);
   box-shadow: 0 0 8px rgba(77, 255, 115, 0.35);
+}
+
+.orient-btn.landscape-active {
+  background: #2f2310;
+  border-color: #ffbd59;
+  color: #ffd38a;
+  box-shadow: 0 0 6px rgba(255, 189, 89, 0.3);
 }
 
 .mode-btn.mode-step {

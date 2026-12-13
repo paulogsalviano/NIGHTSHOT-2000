@@ -8,6 +8,7 @@ const shutterFlash = document.getElementById('shutter-flash');
 const btnPower = document.getElementById('btn-power');
 const btnFlash = document.getElementById('btn-flash');
 const resSelect = document.getElementById('res-select');
+const btnHudOrient = document.getElementById('btn-hud-orient');
 const btnFlip = document.getElementById('btn-flip');
 const btnMode = document.getElementById('btn-mode');
 const btnPhoto = document.getElementById('btn-photo');
@@ -46,9 +47,8 @@ const valGlitch = document.getElementById('val-glitch');
 const valFisheye = document.getElementById('val-fisheye');
 const valZoom = document.getElementById('val-zoom');
 
-// HUD & Botão de Orientação no canto superior direito
+// HUD
 const hudOverlay = document.getElementById('hud-overlay');
-const btnHudOrient = document.getElementById('btn-hud-orient');
 const recIndicator = document.getElementById('rec-indicator');
 const timecodeEl = document.getElementById('timecode');
 const hudIrTag = document.getElementById('hud-ir-tag');
@@ -158,7 +158,7 @@ function randomDurationMs(minSec = 0.1, maxSec = 4.0) {
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v9';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v10';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -261,11 +261,6 @@ function drawNoSignalOsd(intensity, nowMs) {
     const cy = osdCanvas.height * 0.5 + jitterY;
 
     osdCtx.translate(cx, cy);
-    if (isLandscapeHud) {
-      // Rotação de 90° no texto queimado NO SIGNAL quando em orientação horizontal (16:9)
-      osdCtx.rotate(Math.PI * 0.5);
-    }
-
     osdCtx.fillStyle = 'rgba(0, 0, 0, 0.76)';
     osdCtx.fillRect(-205, -38, 410, 76);
 
@@ -310,11 +305,11 @@ function updateOrientationUI() {
 
   if (isLandscapeHud) {
     hudOverlay.classList.add('hud-landscape');
-    btnHudOrient.textContent = 'H:16:9';
+    btnHudOrient.textContent = '16:9';
     btnHudOrient.classList.add('landscape-active');
   } else {
     hudOverlay.classList.remove('hud-landscape');
-    btnHudOrient.textContent = 'V:9:16';
+    btnHudOrient.textContent = '9:16';
     btnHudOrient.classList.remove('landscape-active');
   }
 
@@ -966,13 +961,13 @@ async function setTorch(enabled) {
 function updateFlashUI(supported = true) {
   if (!supported || facingMode === 'user') {
     torchOn = false;
-    btnFlash.textContent = facingMode === 'user' ? 'IR FLASH: N/A' : 'IR FLASH: OFF';
+    btnFlash.textContent = facingMode === 'user' ? 'IR: N/A' : 'IR: OFF';
     btnFlash.classList.remove('flash-active');
     hudFlashState.textContent = 'IR:OFF';
     return;
   }
 
-  btnFlash.textContent = torchOn ? 'IR FLASH: ON' : 'IR FLASH: OFF';
+  btnFlash.textContent = torchOn ? 'IR: ON' : 'IR: OFF';
   btnFlash.classList.toggle('flash-active', torchOn);
   hudFlashState.textContent = torchOn ? 'IR:ON' : 'IR:OFF';
 }
@@ -1294,7 +1289,7 @@ btnFlash.addEventListener('click', async () => {
     torchOn = desiredState;
     updateFlashUI(true);
   } else {
-    btnFlash.textContent = 'IR FLASH: N/A';
+    btnFlash.textContent = 'IR: N/A';
   }
 });
 

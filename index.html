@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.29</title>
+  <title>NIGHTSHOT 2000 // V2.30</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=229" />
+  <link rel="stylesheet" href="style.css?v=230" />
 </head>
 <body>
   <div class="handycam-chassis">
@@ -19,7 +19,7 @@
       <!-- Flash visual de obturador de foto -->
       <div id="shutter-flash" class="shutter-flash"></div>
 
-      <!-- Camada HUD MiniDV / Sony NightShot -->
+      <!-- Camada HUD MiniDV / Sony NightShot (adapta-se ao visor sem rotacionar a caixa inteira) -->
       <div class="hud-overlay" id="hud-overlay">
         <div class="hud-top">
           <div class="hud-left">
@@ -31,9 +31,6 @@
           </div>
           <div class="hud-right">
             <span class="hud-text" id="hud-res-label">720P 9:16</span>
-            <button type="button" id="btn-hud-orient" class="hud-orient-btn" title="Alternar orientação do HUD e efeitos (9:16 / 16:9)">
-              V:9:16
-            </button>
           </div>
         </div>
 
@@ -115,7 +112,7 @@
         </div>
       </div>
 
-      <!-- Linha 2: Hardware Switches (Flash IR + Resolução 9:16 + Flip + Modo) -->
+      <!-- Linha 2: Hardware Switches (Flash IR + Resolução + Orientação HUD/Efeitos + Flip + Modo) -->
       <div class="switches-rack">
         <button id="btn-flash" class="hw-btn switch-btn" title="Lanterna / IR Light">
           IR FLASH: OFF
@@ -130,6 +127,10 @@
             <option value="2160">RES: 4K (2160x3840)</option>
           </select>
         </div>
+
+        <button type="button" id="btn-hud-orient" class="hw-btn orient-btn" title="Alternar orientação do HUD e efeitos (9:16 / 16:9)">
+          HUD: 9:16
+        </button>
 
         <button id="btn-flip" class="hw-btn" title="Alternar Câmera">CAM FLIP</button>
 
@@ -187,7 +188,7 @@
   <!-- Elemento de vídeo oculto (playsinline obrigatório no iOS Safari) -->
   <video id="camera-feed" playsinline muted autoplay style="display:none;"></video>
 
-  <script src="shaders.js?v=229"></script>
-  <script src="app.js?v=229"></script>
+  <script src="shaders.js?v=230"></script>
+  <script src="app.js?v=230"></script>
 </body>
 </html>

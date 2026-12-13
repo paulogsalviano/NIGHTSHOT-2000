@@ -45,12 +45,11 @@ const FRAGMENT_SHADER_SOURCE = `
     return fract(sin(n) * 43758.5453123);
   }
 
-  // Rotaciona UV de efeitos/OSD para orientação horizontal (16:9) ou vertical (9:16)
+  // Adapta coordenadas dos efeitos de linha/tracking ao enquadramento do visor (9:16 ou 16:9)
   vec2 orientEffectUV(vec2 uv) {
     if (u_effectOrient > 0.5) {
       vec2 c = uv - 0.5;
-      // Rotação de 90 graus horária (corresponde ao HUD horizontal em 16:9)
-      return vec2(c.y, -c.x) + 0.5;
+      return vec2(c.y * (16.0 / 9.0), c.x * (9.0 / 16.0)) + 0.5;
     }
     return uv;
   }
@@ -137,7 +136,7 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 warpedNorm = vec2(warpedCircle.x, warpedCircle.y * aspect);
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
-    // Coordenadas orientadas para efeitos de linha/tracking/scanlines (9:16 ou 16:9)
+    // Coordenadas adaptadas ao visor em 9:16 ou 16:9
     vec2 fxUV = orientEffectUV(finalUV);
     vec2 screenFxUV = orientEffectUV(v_texCoord);
 
@@ -222,14 +221,11 @@ const FRAGMENT_SHADER_SOURCE = `
       }
     }
 
-    vec2 shiftedFxUV = clamp(
-      vec2(fxUV.x + glitchShiftX, fxUV.y + glitchRollY),
+    vec2 shiftedUV = clamp(
+      vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY),
       0.002,
       0.998
     );
-    vec2 shiftedUV = u_effectOrient > 0.5
-      ? clamp(vec2(0.5 - (shiftedFxUV.y - 0.5), shiftedFxUV.x - 0.5 + 0.5), 0.002, 0.998)
-      : shiftedFxUV;
 
     vec2 sampleUV = getAspectCorrectedUV(shiftedUV);
     vec2 clampedUV = clamp(sampleUV, 0.003, 0.997);
@@ -375,7 +371,7 @@ const FRAGMENT_SHADER_SOURCE = `
       outputColor += vec3(grainNoise * 0.35, grainNoise, grainNoise * 0.4) * grainStrength;
     }
 
-    // CRT Scanlines alinhadas à orientação escolhida (vertical 9:16 ou horizontal 16:9)
+    // CRT Scanlines adaptadas à orientação escolhida (9:16 ou 16:9)
     float crtBoost = u_jitterAmount * 0.14;
     float scanlineWave = 0.5 + 0.5 * sin(screenFxUV.y * 320.0 * 3.14159 + u_jitterAmount * u_time * 18.0);
     float scanline = (1.0 - scanlineWave) * (0.015 + u_grain * 0.02 + crtBoost);
