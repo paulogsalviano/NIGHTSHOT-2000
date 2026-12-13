@@ -50,7 +50,7 @@ html, body {
   touch-action: none;
 }
 
-/* Visor ampliado (mais espaço que o 61dvh original mantendo 9:16 fiel) */
+/* Visor ampliado mantendo 9:16 fiel */
 .viewfinder-container {
   position: relative;
   height: 100%;
@@ -89,7 +89,7 @@ html, body {
   transition: none;
 }
 
-/* HUD Retrô Sony Handycam Horizontal */
+/* Camada HUD Retrô Sony Handycam */
 .hud-overlay {
   position: absolute;
   inset: 0;
@@ -101,6 +101,21 @@ html, body {
   text-shadow: 0 0 6px var(--lcd-glow), 1px 1px 0 #000;
   font-weight: bold;
   letter-spacing: 0.3px;
+  z-index: 4;
+  transform-origin: center center;
+  transition: transform 0.2s ease, width 0.2s ease, height 0.2s ease;
+}
+
+/* Quando o HUD/efeitos estão em orientação horizontal (para gravações 16:9 deitadas) */
+.hud-overlay.hud-landscape {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  inset: auto;
+  width: 177.7778%;
+  height: 56.25%;
+  transform: translate(-50%, -50%) rotate(90deg);
+  padding: 8px 12px;
 }
 
 .hud-top, .hud-bottom {
@@ -111,6 +126,11 @@ html, body {
   width: 100%;
   font-size: clamp(8px, 2.1vw, 11px);
   white-space: nowrap;
+}
+
+.hud-overlay.hud-landscape .hud-top,
+.hud-overlay.hud-landscape .hud-bottom {
+  font-size: clamp(9px, 2.0vw, 11px);
 }
 
 .hud-left, .hud-right {
@@ -137,10 +157,29 @@ html, body {
   background: rgba(0, 30, 5, 0.5);
 }
 
-.battery-icon {
+.hud-orient-btn {
+  pointer-events: auto;
+  background: rgba(12, 26, 14, 0.85);
+  color: var(--lcd-green);
   border: 1px solid var(--lcd-green);
-  padding: 1px 3px;
+  padding: 1px 4px;
   font-size: 0.78em;
+  font-weight: bold;
+  cursor: pointer;
+  line-height: 1.2;
+  text-shadow: none;
+  box-shadow: 0 0 5px rgba(77, 255, 115, 0.25);
+}
+
+.hud-orient-btn:active {
+  background: #1b4221;
+}
+
+.hud-orient-btn.landscape-active {
+  background: rgba(45, 22, 10, 0.9);
+  border-color: #ffbd59;
+  color: #ffd38a;
+  box-shadow: 0 0 6px rgba(255, 189, 89, 0.35);
 }
 
 .hud-crosshair {

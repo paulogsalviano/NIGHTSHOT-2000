@@ -14,7 +14,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform sampler2D u_image;
   uniform sampler2D u_ghost1;      // Frame anterior recente (filme queimado / step ghost / ping-pong loop)
   uniform sampler2D u_ghost2;      // Frame anterior mais antigo (filme queimado / step ghost / ping-pong loop)
-  uniform sampler2D u_osdTex;      // Camada OSD queimada no vídeo (ex: "LOW SIGNAL" / "NO SIGNAL")
+  uniform sampler2D u_osdTex;      // Camada OSD queimada no vídeo ("NO SIGNAL")
   uniform float u_ghostMix1;     // Peso do frame fantasma 1 (0.0 a 1.0)
   uniform float u_ghostMix2;     // Peso do frame fantasma 2 (0.0 a 1.0)
   uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280)
@@ -31,6 +31,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_jitterAmount;  // 0.0 a 1.0 (jitter + bad tracking + CRT scanlines no modo ERR)
   uniform float u_thermalMode;   // 1.0 = Visão Térmica Roxo / Rosa / Vermelho, 0.0 = NightShot
   uniform float u_mirror;        // 1.0 = câmera frontal, 0.0 = traseira
+  uniform float u_effectOrient;  // 0.0 = vertical (9:16), 1.0 = horizontal (16:9)
 
   varying vec2 v_texCoord;
 
@@ -42,6 +43,16 @@ const FRAGMENT_SHADER_SOURCE = `
 
   float hash1(float n) {
     return fract(sin(n) * 43758.5453123);
+  }
+
+  // Rotaciona UV de efeitos/OSD para orientação horizontal (16:9) ou vertical (9:16)
+  vec2 orientEffectUV(vec2 uv) {
+    if (u_effectOrient > 0.5) {
+      vec2 c = uv - 0.5;
+      // Rotação de 90 graus horária (corresponde ao HUD horizontal em 16:9)
+      return vec2(c.y, -c.x) + 0.5;
+    }
+    return uv;
   }
 
   vec2 getAspectCorrectedUV(vec2 uv) {
@@ -126,6 +137,10 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 warpedNorm = vec2(warpedCircle.x, warpedCircle.y * aspect);
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
+    // Coordenadas orientadas para efeitos de linha/tracking/scanlines (9:16 ou 16:9)
+    vec2 fxUV = orientEffectUV(finalUV);
+    vec2 screenFxUV = orientEffectUV(v_texCoord);
+
     // =========================================================
     // 1. GLITCH DE TIRINHAS + BAD TRACKING + CRT SCANLINES
     // =========================================================
@@ -137,9 +152,9 @@ const FRAGMENT_SHADER_SOURCE = `
 
     if (u_glitchActive > 0.001) {
       float tStep = floor(u_time * 22.0);
-      float bandIndex = floor(finalUV.y * 28.0);
+      float bandIndex = floor(fxUV.y * 28.0);
       float bandRand = hash(vec2(bandIndex, tStep + u_glitchSeed));
-      float fineBand = hash(vec2(floor(finalUV.y * 76.0), tStep * 1.7 + u_glitchSeed));
+      float fineBand = hash(vec2(floor(fxUV.y * 76.0), tStep * 1.7 + u_glitchSeed));
 
       if (bandRand > 0.68) {
         glitchShiftX += (bandRand - 0.84) * 0.22 * u_glitchActive;
@@ -162,11 +177,11 @@ const FRAGMENT_SHADER_SOURCE = `
     // Jitter com looping de frames + problema de imagem + bad tracking + CRT scanlines
     if (u_jitterAmount > 0.001) {
       float trackBarPos = fract(u_time * 0.42 + sin(u_time * 2.7) * 0.14);
-      float distToBar = abs(finalUV.y - trackBarPos);
+      float distToBar = abs(fxUV.y - trackBarPos);
       float trackBand = exp(-pow(distToBar / 0.085, 2.0));
 
       float secondBarPos = fract(trackBarPos + 0.47 + cos(u_time * 3.9) * 0.06);
-      float secondBand = exp(-pow(abs(finalUV.y - secondBarPos) / 0.042, 2.0)) * 0.65;
+      float secondBand = exp(-pow(abs(fxUV.y - secondBarPos) / 0.042, 2.0)) * 0.65;
 
       float combinedTrack = clamp(trackBand + secondBand, 0.0, 1.35);
       trackingNoiseBand = combinedTrack * u_jitterAmount;
@@ -178,8 +193,8 @@ const FRAGMENT_SHADER_SOURCE = `
       ) * 0.018 * u_jitterAmount;
 
       float trackTearX = (
-        sin(finalUV.y * 55.0 + u_time * 28.0) * 0.045 +
-        (hash(vec2(floor(finalUV.y * 90.0), floor(u_time * 35.0))) - 0.5) * 0.16
+        sin(fxUV.y * 55.0 + u_time * 28.0) * 0.045 +
+        (hash(vec2(floor(fxUV.y * 90.0), floor(u_time * 35.0))) - 0.5) * 0.16
       ) * combinedTrack * u_jitterAmount;
 
       float jy = (
@@ -196,7 +211,7 @@ const FRAGMENT_SHADER_SOURCE = `
     // Drop-out horizontal tear extra quando u_staticBurst está ativo (NO SIGNAL)
     if (u_staticBurst > 0.001) {
       float sStep = floor(u_time * 34.0);
-      float tearBand = hash(vec2(floor(finalUV.y * 19.0), sStep + 3.1));
+      float tearBand = hash(vec2(floor(fxUV.y * 19.0), sStep + 3.1));
       if (tearBand > (0.76 - u_staticBurst * 0.34)) {
         glitchShiftX += (tearBand - 0.65) * 0.34 * u_staticBurst;
         glitchBurstBand = max(glitchBurstBand, u_staticBurst);
@@ -207,11 +222,15 @@ const FRAGMENT_SHADER_SOURCE = `
       }
     }
 
-    vec2 shiftedUV = clamp(
-      vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY),
+    vec2 shiftedFxUV = clamp(
+      vec2(fxUV.x + glitchShiftX, fxUV.y + glitchRollY),
       0.002,
       0.998
     );
+    vec2 shiftedUV = u_effectOrient > 0.5
+      ? clamp(vec2(0.5 - (shiftedFxUV.y - 0.5), shiftedFxUV.x - 0.5 + 0.5), 0.002, 0.998)
+      : shiftedFxUV;
+
     vec2 sampleUV = getAspectCorrectedUV(shiftedUV);
     vec2 clampedUV = clamp(sampleUV, 0.003, 0.997);
 
@@ -309,10 +328,10 @@ const FRAGMENT_SHADER_SOURCE = `
 
     // Faixa de chiado/estática do Bad Tracking durante o Jitter
     if (trackingNoiseBand > 0.01) {
-      float tCell = hash(vec2(floor(v_texCoord.x * 210.0), floor(v_texCoord.y * 380.0) + floor(u_time * 52.0)));
+      float tCell = hash(vec2(floor(screenFxUV.x * 210.0), floor(screenFxUV.y * 380.0) + floor(u_time * 52.0)));
       float trackSnow = clamp(trackingNoiseBand * 0.72, 0.0, 0.88);
       vec3 trackTint = u_thermalMode > 0.5 ? vec3(1.0, 0.45, 0.85) : vec3(0.72, 1.0, 0.78);
-      outputColor = mix(outputColor, mix(vec3(tCell), trackTint, 0.30), trackSnow * step(0.28, hash(vec2(floor(v_texCoord.y * 120.0), floor(u_time * 40.0)))));
+      outputColor = mix(outputColor, mix(vec3(tCell), trackTint, 0.30), trackSnow * step(0.28, hash(vec2(floor(screenFxUV.y * 120.0), floor(u_time * 40.0)))));
     }
 
     // =========================================================
@@ -320,14 +339,14 @@ const FRAGMENT_SHADER_SOURCE = `
     // =========================================================
     if (u_staticBurst > 0.001) {
       float stTime = floor(u_time * 48.0);
-      vec2 staticCell = floor(v_texCoord * vec2(260.0, 460.0));
+      vec2 staticCell = floor(screenFxUV * vec2(260.0, 460.0));
       float snowNoise = hash(staticCell + vec2(stTime * 17.3, stTime * 9.1));
 
-      float stripeGroup = floor(v_texCoord.y * 34.0);
+      float stripeGroup = floor(screenFxUV.y * 34.0);
       float stripeProb = hash(vec2(stripeGroup, stTime * 1.3));
       float bandSnowMask = step(1.0 - u_staticBurst * 0.72, stripeProb);
 
-      float dropoutDot = step(1.0 - u_staticBurst * 0.28, hash(vec2(floor(v_texCoord.x * 140.0), floor(v_texCoord.y * 320.0) + stTime)));
+      float dropoutDot = step(1.0 - u_staticBurst * 0.28, hash(vec2(floor(screenFxUV.x * 140.0), floor(screenFxUV.y * 320.0) + stTime)));
 
       float staticIntensity = clamp((bandSnowMask * 0.85 + dropoutDot * 0.75) * u_staticBurst, 0.0, 1.0);
       vec3 snowColor = vec3(snowNoise);
@@ -341,13 +360,13 @@ const FRAGMENT_SHADER_SOURCE = `
 
     // Leve estalo de borda nas tirinhas puxadas do próprio vídeo
     if (glitchBurstBand > 0.01) {
-      float edgeStreak = hash(vec2(floor(v_texCoord.x * 180.0), floor(v_texCoord.y * 28.0) + floor(u_time * 30.0)));
+      float edgeStreak = hash(vec2(floor(screenFxUV.x * 180.0), floor(screenFxUV.y * 28.0) + floor(u_time * 30.0)));
       float streakMask = step(0.84, edgeStreak) * glitchBurstBand * max(max(u_glitchActive, u_staticBurst), u_jitterAmount);
       vec3 streakTint = u_thermalMode > 0.5 ? vec3(1.0, 0.55, 0.88) : vec3(0.75, 1.0, 0.80);
       outputColor = mix(outputColor, streakTint, streakMask * 0.45);
     }
 
-    vec2 grainGrid = floor(v_texCoord * vec2(360.0, 640.0));
+    vec2 grainGrid = floor(screenFxUV * vec2(360.0, 640.0));
     float grainNoise = hash(grainGrid + fract(u_time * 60.0) * 100.0) - 0.5;
     float grainStrength = u_grain * 0.26;
     if (u_thermalMode > 0.5) {
@@ -356,9 +375,9 @@ const FRAGMENT_SHADER_SOURCE = `
       outputColor += vec3(grainNoise * 0.35, grainNoise, grainNoise * 0.4) * grainStrength;
     }
 
-    // CRT Scanlines (mais marcadas durante o Jitter, sutis no restante)
+    // CRT Scanlines alinhadas à orientação escolhida (vertical 9:16 ou horizontal 16:9)
     float crtBoost = u_jitterAmount * 0.14;
-    float scanlineWave = 0.5 + 0.5 * sin(v_texCoord.y * 320.0 * 3.14159 + u_jitterAmount * u_time * 18.0);
+    float scanlineWave = 0.5 + 0.5 * sin(screenFxUV.y * 320.0 * 3.14159 + u_jitterAmount * u_time * 18.0);
     float scanline = (1.0 - scanlineWave) * (0.015 + u_grain * 0.02 + crtBoost);
     outputColor -= scanline;
 

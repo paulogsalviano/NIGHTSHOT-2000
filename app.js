@@ -46,12 +46,13 @@ const valGlitch = document.getElementById('val-glitch');
 const valFisheye = document.getElementById('val-fisheye');
 const valZoom = document.getElementById('val-zoom');
 
-// HUD
+// HUD & Botão de Orientação no canto superior direito
+const hudOverlay = document.getElementById('hud-overlay');
+const btnHudOrient = document.getElementById('btn-hud-orient');
 const recIndicator = document.getElementById('rec-indicator');
 const timecodeEl = document.getElementById('timecode');
 const hudIrTag = document.getElementById('hud-ir-tag');
 const hudResLabel = document.getElementById('hud-res-label');
-const hudWakeStatus = document.getElementById('hud-wake-status');
 const hudFlashState = document.getElementById('hud-flash-state');
 const hudFisheyeVal = document.getElementById('hud-fisheye-val');
 const hudZoomVal = document.getElementById('hud-zoom-val');
@@ -119,7 +120,7 @@ let activePreviewId = null;
 // Modos de captura:
 // 'std'  -> Standard 30 FPS NightShot
 // 'step' -> Step-Printing 12 FPS + Quadros Fantasmas
-// 'err'  -> Jitter com looping ping-pong de frames + bad tracking + CRT scanlines; e NO SIGNAL com queda brusca de frames
+// 'err'  -> Jitter (0.1s a 4s) com looping ping-pong + bad tracking + CRT scanlines; e NO SIGNAL (0.1s a 4s) com queda brusca de frames
 // 'trm'  -> Visão Térmica Roxo / Rosa / Vermelho
 const CAPTURE_MODES = ['std', 'step', 'err', 'trm'];
 let lastStepDrawMs = 0;
@@ -150,10 +151,14 @@ const RESOLUTIONS = {
   '2160': { width: 2160, height: 3840, label: '4K UHD', bitrate: 22000000 }
 };
 
+function randomDurationMs(minSec = 0.1, maxSec = 4.0) {
+  return (minSec + Math.random() * (maxSec - minSec)) * 1000;
+}
+
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v8';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v9';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -163,7 +168,8 @@ const DEFAULT_SETTINGS = {
   fisheye: 0.65,
   zoom: 1.0,
   resKey: '720',
-  captureMode: 'std'
+  captureMode: 'std',
+  landscapeHud: false // false = vertical (9:16), true = horizontal (16:9)
 };
 
 function loadSavedSettings() {
@@ -180,7 +186,8 @@ function loadSavedSettings() {
       fisheye: typeof parsed.fisheye === 'number' ? parsed.fisheye : DEFAULT_SETTINGS.fisheye,
       zoom: typeof parsed.zoom === 'number' ? Math.min(8.0, Math.max(1.0, parsed.zoom)) : DEFAULT_SETTINGS.zoom,
       resKey: parsed.resKey && RESOLUTIONS[parsed.resKey] ? parsed.resKey : DEFAULT_SETTINGS.resKey,
-      captureMode: modeVal
+      captureMode: modeVal,
+      landscapeHud: typeof parsed.landscapeHud === 'boolean' ? parsed.landscapeHud : DEFAULT_SETTINGS.landscapeHud
     };
   } catch (e) {
     return { ...DEFAULT_SETTINGS };
@@ -197,7 +204,8 @@ function saveSettings() {
       fisheye: params.fisheye,
       zoom: params.zoom,
       resKey: currentResKey,
-      captureMode: currentMode
+      captureMode: currentMode,
+      landscapeHud: isLandscapeHud
     }));
   } catch (e) {}
 }
@@ -205,6 +213,7 @@ function saveSettings() {
 const savedSettings = loadSavedSettings();
 let currentResKey = savedSettings.resKey;
 let currentMode = savedSettings.captureMode;
+let isLandscapeHud = savedSettings.landscapeHud;
 
 const params = {
   nightLevel: savedSettings.nightLevel,
@@ -247,26 +256,32 @@ function drawNoSignalOsd(intensity, nowMs) {
   osdCtx.clearRect(0, 0, osdCanvas.width, osdCanvas.height);
 
   if (blinkPhase || intensity > 0.75) {
+    osdCtx.save();
     const cx = osdCanvas.width * 0.5 + jitterX;
     const cy = osdCanvas.height * 0.5 + jitterY;
 
-    osdCtx.save();
+    osdCtx.translate(cx, cy);
+    if (isLandscapeHud) {
+      // Rotação de 90° no texto queimado NO SIGNAL quando em orientação horizontal (16:9)
+      osdCtx.rotate(Math.PI * 0.5);
+    }
+
     osdCtx.fillStyle = 'rgba(0, 0, 0, 0.76)';
-    osdCtx.fillRect(cx - 205, cy - 38, 410, 76);
+    osdCtx.fillRect(-205, -38, 410, 76);
 
     osdCtx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
     osdCtx.lineWidth = 3;
-    osdCtx.strokeRect(cx - 205, cy - 38, 410, 76);
+    osdCtx.strokeRect(-205, -38, 410, 76);
 
     osdCtx.font = 'bold 42px "Courier New", Courier, monospace';
     osdCtx.textAlign = 'center';
     osdCtx.textBaseline = 'middle';
 
     osdCtx.fillStyle = '#000000';
-    osdCtx.fillText('NO SIGNAL', cx + 3, cy + 3);
+    osdCtx.fillText('NO SIGNAL', 3, 3);
 
     osdCtx.fillStyle = '#ffffff';
-    osdCtx.fillText('NO SIGNAL', cx, cy);
+    osdCtx.fillText('NO SIGNAL', 0, 0);
     osdCtx.restore();
   }
 
@@ -282,10 +297,30 @@ function resetErrDirector(nowMs = performance.now()) {
   errDirector.effectEndTime = 0;
   errDirector.effectStartTime = 0;
   errDirector.intensity = 0.0;
-  errDirector.nextEventTime = nowMs + 2200 + Math.random() * 2600;
+  errDirector.nextEventTime = nowMs + 1400 + Math.random() * 2200;
   errDirector.lastType = null;
   lastErrFrameDropMs = 0;
   clearOsdTexture();
+}
+
+function updateOrientationUI() {
+  const ratioLabel = isLandscapeHud ? '16:9' : '9:16';
+  const target = RESOLUTIONS[currentResKey];
+  hudResLabel.textContent = `${target.label} ${ratioLabel}`;
+
+  if (isLandscapeHud) {
+    hudOverlay.classList.add('hud-landscape');
+    btnHudOrient.textContent = 'H:16:9';
+    btnHudOrient.classList.add('landscape-active');
+  } else {
+    hudOverlay.classList.remove('hud-landscape');
+    btnHudOrient.textContent = 'V:9:16';
+    btnHudOrient.classList.remove('landscape-active');
+  }
+
+  if (errDirector.activeEffect === 'nosignal') {
+    drawNoSignalOsd(errDirector.intensity || 0.8, performance.now());
+  }
 }
 
 function updateModeUI() {
@@ -337,6 +372,7 @@ function syncControlsFromParams() {
   hudGrainVal.textContent = `GRN:${params.grain.toFixed(2)}`;
   hudBloomVal.textContent = `BLM:${params.bloom.toFixed(2)}`;
   updateModeUI();
+  updateOrientationUI();
 }
 
 // ==========================================
@@ -380,7 +416,7 @@ const errDirector = {
   activeEffect: null,
   effectStartTime: 0,
   effectEndTime: 0,
-  nextEventTime: performance.now() + 2500,
+  nextEventTime: performance.now() + 2000,
   intensity: 0.0,
   lastType: null
 };
@@ -400,7 +436,7 @@ function updateErrDirector(nowMs) {
       errDirector.activeEffect = null;
       errDirector.intensity = 0.0;
       clearOsdTexture();
-      errDirector.nextEventTime = nowMs + 3200 + Math.random() * 4400;
+      errDirector.nextEventTime = nowMs + 1600 + Math.random() * 3400;
       return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
     }
 
@@ -429,18 +465,18 @@ function updateErrDirector(nowMs) {
     errDirector.lastType = chosen;
     errDirector.effectStartTime = nowMs;
 
+    // Duração aleatória entre 0.1s e 4.0s para NO SIGNAL e JITTER
+    const randomDurMs = randomDurationMs(0.1, 4.0);
+    errDirector.effectEndTime = nowMs + randomDurMs;
+
     if (chosen === 'nosignal') {
       errDirector.intensity = 0.72 + Math.random() * 0.28;
-      const duration = 360 + Math.random() * 460;
-      errDirector.effectEndTime = nowMs + duration;
       drawNoSignalOsd(errDirector.intensity, nowMs);
       return { staticBurst: errDirector.intensity, jitter: 0.0, loopPhase: 0.0, frameDropActive: true };
     }
 
     if (chosen === 'jitter') {
       errDirector.intensity = 0.65 + Math.random() * 0.35;
-      const duration = 550 + Math.random() * 650;
-      errDirector.effectEndTime = nowMs + duration;
       lastLoopSnapMs = 0;
       return { staticBurst: 0.0, jitter: errDirector.intensity, loopPhase: 0.5, frameDropActive: false };
     }
@@ -552,7 +588,7 @@ function openPreviewModal(itemId) {
   if (!item) return;
 
   activePreviewId = item.id;
-  previewModalTitle.textContent = item.type === 'photo' ? 'PREVIEW [FOTO 9:16]' : 'PREVIEW [VÍDEO 9:16]';
+  previewModalTitle.textContent = item.type === 'photo' ? 'PREVIEW [FOTO]' : 'PREVIEW [VÍDEO]';
   previewStage.innerHTML = '';
 
   if (item.type === 'photo') {
@@ -652,7 +688,7 @@ function renderMediaList() {
 
     const kind = document.createElement('span');
     kind.className = `media-kind ${item.type === 'video' ? 'video' : ''}`;
-    kind.textContent = item.type === 'photo' ? '[FOTO 9:16]' : '[VÍDEO 9:16]';
+    kind.textContent = item.type === 'photo' ? '[FOTO]' : '[VÍDEO]';
 
     const dt = document.createElement('span');
     dt.className = 'media-datetime';
@@ -776,13 +812,8 @@ async function requestScreenWakeLock() {
   if ('wakeLock' in navigator) {
     try {
       wakeLock = await navigator.wakeLock.request('screen');
-      hudWakeStatus.textContent = 'LCD:ON';
-      wakeLock.addEventListener('release', () => {
-        hudWakeStatus.textContent = 'LCD';
-      });
-    } catch (err) {
-      hudWakeStatus.textContent = 'LCD';
-    }
+      wakeLock.addEventListener('release', () => {});
+    } catch (err) {}
   }
 }
 
@@ -888,6 +919,7 @@ const uStaticBurst = gl.getUniformLocation(program, 'u_staticBurst');
 const uJitterAmount = gl.getUniformLocation(program, 'u_jitterAmount');
 const uThermalMode = gl.getUniformLocation(program, 'u_thermalMode');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
+const uEffectOrient = gl.getUniformLocation(program, 'u_effectOrient');
 
 gl.uniform1i(uImage, 0);
 gl.uniform1i(uGhost1, 1);
@@ -956,7 +988,7 @@ async function startCamera() {
   ghostSnapCanvas.width = Math.max(180, Math.round(target.width * 0.5));
   ghostSnapCanvas.height = Math.max(320, Math.round(target.height * 0.5));
   resetGhostFrames();
-  hudResLabel.textContent = `${target.label} 9:16`;
+  updateOrientationUI();
 
   const constraints = {
     video: {
@@ -1058,6 +1090,7 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
     gl.uniform1f(uJitterAmount, errState.jitter);
     gl.uniform1f(uThermalMode, isThermal);
     gl.uniform1f(uMirror, params.mirror);
+    gl.uniform1f(uEffectOrient, isLandscapeHud ? 1.0 : 0.0);
     gl.uniform1f(uGhostMix1, mix1);
     gl.uniform1f(uGhostMix2, mix2);
 
@@ -1066,7 +1099,6 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
     if (isStep) {
       pushGhostFrameFromCanvas();
     } else if (isJitterLoop) {
-      // Captura alguns frames iniciais para repetir em looping indo e vindo
       if (!hasGhost1 || !hasGhost2 || (nowMs - lastLoopSnapMs >= 95 && Math.random() < 0.45)) {
         lastLoopSnapMs = nowMs;
         pushGhostFrameFromCanvas();
@@ -1245,6 +1277,13 @@ btnPower.addEventListener('click', async () => {
     renderLoopRunning = true;
     render(performance.now());
   }
+});
+
+btnHudOrient.addEventListener('click', (e) => {
+  e.stopPropagation();
+  isLandscapeHud = !isLandscapeHud;
+  saveSettings();
+  updateOrientationUI();
 });
 
 btnFlash.addEventListener('click', async () => {

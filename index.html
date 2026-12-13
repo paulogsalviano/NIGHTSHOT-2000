@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.28</title>
+  <title>NIGHTSHOT 2000 // V2.29</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=228" />
+  <link rel="stylesheet" href="style.css?v=229" />
 </head>
 <body>
   <div class="handycam-chassis">
@@ -19,8 +19,8 @@
       <!-- Flash visual de obturador de foto -->
       <div id="shutter-flash" class="shutter-flash"></div>
 
-      <!-- Camada HUD MiniDV / Sony NightShot (Horizontal) -->
-      <div class="hud-overlay">
+      <!-- Camada HUD MiniDV / Sony NightShot -->
+      <div class="hud-overlay" id="hud-overlay">
         <div class="hud-top">
           <div class="hud-left">
             <span id="rec-indicator" class="status-badge standby">STBY</span>
@@ -31,9 +31,9 @@
           </div>
           <div class="hud-right">
             <span class="hud-text" id="hud-res-label">720P 9:16</span>
-            <div class="battery-icon">
-              <span class="battery-text" id="hud-wake-status">LCD</span>
-            </div>
+            <button type="button" id="btn-hud-orient" class="hud-orient-btn" title="Alternar orientação do HUD e efeitos (9:16 / 16:9)">
+              V:9:16
+            </button>
           </div>
         </div>
 
@@ -122,7 +122,7 @@
         </button>
 
         <div class="select-wrapper">
-          <select id="res-select" class="hw-select" title="Resolução de Saída 9:16">
+          <select id="res-select" class="hw-select" title="Resolução de Saída">
             <option value="360">RES: 360p (360x640)</option>
             <option value="480">RES: 480p (480x854)</option>
             <option value="720" selected>RES: 720p (720x1280)</option>
@@ -187,7 +187,7 @@
   <!-- Elemento de vídeo oculto (playsinline obrigatório no iOS Safari) -->
   <video id="camera-feed" playsinline muted autoplay style="display:none;"></video>
 
-  <script src="shaders.js?v=228"></script>
-  <script src="app.js?v=228"></script>
+  <script src="shaders.js?v=229"></script>
+  <script src="app.js?v=229"></script>
 </body>
 </html>
