@@ -153,137 +153,12 @@ let lastOsdSignature = '';
 // Armazenamento de mídias capturadas na sessão
 const capturedItems = []; // { id, type, filename, blob, url, thumbUrl, dateStr, timeStr, sizeStr }
 
-const RESOLUTION_CATALOG = {
-  low:      { width: 360,  height: 640,  label: 'LOW 360P',  bitrate: 1800000,  menuText: 'low 360p',  minLong: 640,  minShort: 360 },
-  med:      { width: 480,  height: 854,  label: 'MED 480P',  bitrate: 3000000,  menuText: 'Med. 480p', minLong: 854,  minShort: 480 },
-  high:     { width: 1080, height: 1920, label: 'HIGH 1080P', bitrate: 10000000, menuText: 'high 1080p', minLong: 1920, minShort: 1080 },
-  original: { width: 1080, height: 1920, label: 'ORIGINAL',   bitrate: 14000000, menuText: 'original',   minLong: 0,    minShort: 0 }
-};
-
 const RESOLUTIONS = {
-  low:      { ...RESOLUTION_CATALOG.low },
-  med:      { ...RESOLUTION_CATALOG.med },
-  high:     { ...RESOLUTION_CATALOG.high },
-  original: { ...RESOLUTION_CATALOG.original }
+  '360':  { width: 360,  height: 640,  label: '360P',  bitrate: 1800000 },
+  '480':  { width: 480,  height: 854,  label: '480P',  bitrate: 3000000 },
+  '720':  { width: 720,  height: 1280, label: '720P',  bitrate: 5500000 },
+  '1080': { width: 1080, height: 1920, label: '1080P', bitrate: 10000000 }
 };
-
-let detectedCameraCapabilities = null;
-
-function computeNativePortraitDimensions(maxW, maxH, settings) {
-  let w = maxW || (settings && settings.width) || 1080;
-  let h = maxH || (settings && settings.height) || 1920;
-
-  // Normaliza para orientação vertical (9:16) quando necessário
-  if (w > h) {
-    const tmp = w;
-    w = h;
-    h = tmp;
-  }
-
-  // Garante proporção próxima a 9:16 sem distorcer além do limite
-  const targetRatio = 9 / 16;
-  const curRatio = w / Math.max(h, 1);
-  if (Math.abs(curRatio - targetRatio) > 0.12) {
-    if (curRatio > targetRatio) {
-      w = Math.max(360, Math.round(h * targetRatio));
-    } else {
-      h = Math.max(640, Math.round(w / targetRatio));
-    }
-  }
-
-  w = Math.min(2160, Math.max(360, Math.round(w)));
-  h = Math.min(3840, Math.max(640, Math.round(h)));
-
-  return { width: w, height: h };
-}
-
-function detectCameraCapabilities(track, videoEl) {
-  let maxW = 0;
-  let maxH = 0;
-
-  if (track && typeof track.getCapabilities === 'function') {
-    try {
-      const caps = track.getCapabilities();
-      if (caps && caps.width && typeof caps.width.max === 'number') maxW = caps.width.max;
-      if (caps && caps.height && typeof caps.height.max === 'number') maxH = caps.height.max;
-    } catch (e) {}
-  }
-
-  let curW = 0;
-  let curH = 0;
-  if (track && typeof track.getSettings === 'function') {
-    try {
-      const s = track.getSettings();
-      if (s && s.width) curW = s.width;
-      if (s && s.height) curH = s.height;
-    } catch (e) {}
-  }
-
-  if ((!maxW || !maxH) && videoEl && videoEl.videoWidth && videoEl.videoHeight) {
-    maxW = Math.max(maxW, videoEl.videoWidth);
-    maxH = Math.max(maxH, videoEl.videoHeight);
-  }
-
-  const refLong = Math.max(maxW, maxH, curW, curH);
-  const refShort = Math.min(
-    maxW || Infinity,
-    maxH || Infinity,
-    curW || Infinity,
-    curH || Infinity
-  );
-
-  const nativeDims = computeNativePortraitDimensions(
-    Math.max(maxW, curW),
-    Math.max(maxH, curH),
-    { width: curW, height: curH }
-  );
-
-  RESOLUTIONS.original.width = nativeDims.width;
-  RESOLUTIONS.original.height = nativeDims.height;
-  RESOLUTIONS.original.label = `${nativeDims.width}P NAT`;
-  const pixelCount = nativeDims.width * nativeDims.height;
-  RESOLUTIONS.original.bitrate = pixelCount >= 1920 * 1080 ? 14000000 : (pixelCount >= 1280 * 720 ? 7500000 : 3500000);
-
-  const supportedKeys = [];
-  if (!isFinite(refLong) || refLong <= 0) {
-    // Se o navegador não informar limites numéricos, mantém opções padrão seguras
-    supportedKeys.push('low', 'med', 'high', 'original');
-  } else {
-    for (const key of ['low', 'med', 'high']) {
-      const item = RESOLUTION_CATALOG[key];
-      const okLong = refLong >= item.minLong;
-      const okShort = !isFinite(refShort) || refShort >= item.minShort;
-      if (okLong && okShort) {
-        supportedKeys.push(key);
-      }
-    }
-    supportedKeys.push('original');
-  }
-
-  return { maxW, maxH, curW, curH, nativeDims, supportedKeys };
-}
-
-function rebuildResolutionSelectOptions(supportedKeys) {
-  const validList = Array.isArray(supportedKeys) && supportedKeys.length > 0
-    ? supportedKeys
-    : ['low', 'med', 'high', 'original'];
-
-  resSelect.innerHTML = '';
-  for (const key of validList) {
-    const item = RESOLUTION_CATALOG[key];
-    if (!item) continue;
-    const opt = document.createElement('option');
-    opt.value = key;
-    opt.textContent = item.menuText;
-    resSelect.appendChild(opt);
-  }
-
-  if (!validList.includes(currentResKey)) {
-    currentResKey = validList.includes('high') ? 'high' : validList[validList.length - 1];
-    saveSettings();
-  }
-  resSelect.value = currentResKey;
-}
 
 function randomDurationMs(minSec = 0.1, maxSec = 4.0) {
   return (minSec + Math.random() * (maxSec - minSec)) * 1000;
@@ -301,7 +176,7 @@ const DEFAULT_SETTINGS = {
   glitchAmount: 0.40,
   fisheye: 0.65,
   zoom: 1.0,
-  resKey: 'high',
+  resKey: '720',
   captureMode: 'std',
   landscapeHud: false // false = vertical (9:16), true = horizontal (16:9)
 };
@@ -867,7 +742,6 @@ function createVideoThumbnailUrl(videoUrl) {
 }
 
 function openPreviewModal(itemId) {
-  requirePowerOnPrompt();
   const item = findMediaItemById(itemId);
   if (!item) return;
 
@@ -914,7 +788,7 @@ function closePreviewModal() {
   previewStage.innerHTML = '';
   activePreviewId = null;
   previewModal.classList.add('hidden');
-  requirePowerOnPrompt();
+  checkCameraAfterMediaOrReturn();
 }
 
 function deleteMediaItemById(itemId) {
@@ -1026,7 +900,22 @@ function renderMediaList() {
 function openMediaModal() {
   renderMediaList();
   mediaModal.classList.remove('hidden');
-  requirePowerOnPrompt();
+}
+
+async function checkCameraAfterMediaOrReturn() {
+  if (!currentStream) {
+    await ensureVideoPlaying();
+    return;
+  }
+  const vTrack = currentStream.getVideoTracks()[0];
+  if (!vTrack || vTrack.readyState === 'ended' || video.paused || video.ended || video.readyState < video.HAVE_CURRENT_DATA) {
+    try {
+      await startCamera();
+      startOverlay.style.display = 'none';
+    } catch (e) {
+      showPowerOnRecoveryOverlay();
+    }
+  }
 }
 
 function closeMediaModal() {
@@ -1034,7 +923,7 @@ function closeMediaModal() {
     closePreviewModal();
   }
   mediaModal.classList.add('hidden');
-  requirePowerOnPrompt();
+  checkCameraAfterMediaOrReturn();
 }
 
 function triggerSingleDownload(item) {
@@ -1113,9 +1002,8 @@ async function requestScreenWakeLock() {
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
     await requestScreenWakeLock();
-    if (currentStream && video.paused) {
-      video.play().catch(() => {});
-    }
+    if (startOverlay.style.display !== 'none') return;
+    await checkCameraAfterMediaOrReturn();
   }
 });
 
@@ -1224,43 +1112,38 @@ syncControlsFromParams();
 // ==========================================
 // 7. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
 // ==========================================
-function requirePowerOnPrompt() {
-  if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') {
-    try { mediaRecorder.stop(); } catch (e) {}
-    isRecording = false;
-    recIndicator.textContent = 'STBY';
-    recIndicator.className = 'status-badge standby';
-    btnRec.classList.remove('active');
-    btnRecLabel.textContent = 'REC';
-    resSelect.disabled = false;
-    btnMode.disabled = false;
-    syncLandscapeHudTexts();
-  }
-  if (currentStream) {
-    currentStream.getTracks().forEach(track => {
-      try { track.stop(); } catch (e) {}
-    });
-    currentStream = null;
-  }
-  video.srcObject = null;
+function showPowerOnRecoveryOverlay() {
   startOverlay.style.display = 'flex';
 }
 
 async function ensureVideoPlaying() {
   if (!currentStream) {
-    requirePowerOnPrompt();
+    try {
+      await startCamera();
+      startOverlay.style.display = 'none';
+    } catch (e) {
+      showPowerOnRecoveryOverlay();
+    }
     return;
   }
+
   const vTrack = currentStream.getVideoTracks()[0];
-  if (!vTrack || vTrack.readyState === 'ended' || vTrack.muted) {
-    requirePowerOnPrompt();
+  if (!vTrack || vTrack.readyState === 'ended') {
+    try {
+      await startCamera();
+      startOverlay.style.display = 'none';
+    } catch (e) {
+      showPowerOnRecoveryOverlay();
+    }
     return;
   }
+
   if (video.paused || video.ended || video.readyState < video.HAVE_CURRENT_DATA) {
     try {
       await video.play();
+      startOverlay.style.display = 'none';
     } catch (e) {
-      requirePowerOnPrompt();
+      showPowerOnRecoveryOverlay();
     }
   }
 }
@@ -1312,28 +1195,22 @@ async function startCamera() {
   resetGhostFrames();
   updateOrientationUI();
 
-  const videoConstraint = currentResKey === 'original'
-    ? {
-        facingMode: { ideal: facingMode },
-        width: { ideal: 4096 },
-        height: { ideal: 4096 }
-      }
-    : {
-        facingMode: { ideal: facingMode },
-        width: { ideal: target.height },
-        height: { ideal: target.width },
-        aspectRatio: { ideal: 9 / 16 }
-      };
+  const constraints = {
+    video: {
+      facingMode: { ideal: facingMode },
+      width: { ideal: target.height },
+      height: { ideal: target.width },
+      aspectRatio: { ideal: 9 / 16 }
+    },
+    audio: true
+  };
 
   try {
-    currentStream = await navigator.mediaDevices.getUserMedia({
-      video: videoConstraint,
-      audio: true
-    });
+    currentStream = await navigator.mediaDevices.getUserMedia(constraints);
   } catch (err) {
     try {
       currentStream = await navigator.mediaDevices.getUserMedia({
-        video: videoConstraint,
+        video: constraints.video,
         audio: false
       });
     } catch (fallbackErr) {
@@ -1347,20 +1224,6 @@ async function startCamera() {
   params.mirror = facingMode === 'user' ? 1.0 : 0.0;
   video.srcObject = currentStream;
   await video.play();
-
-  const activeVideoTrack = currentStream.getVideoTracks()[0];
-  const capsInfo = detectCameraCapabilities(activeVideoTrack, video);
-  if (capsInfo) {
-    detectedCameraCapabilities = capsInfo;
-    rebuildResolutionSelectOptions(capsInfo.supportedKeys);
-
-    const updatedTarget = RESOLUTIONS[currentResKey];
-    canvas.width = updatedTarget.width;
-    canvas.height = updatedTarget.height;
-    ghostSnapCanvas.width = Math.max(180, Math.round(updatedTarget.width * 0.5));
-    ghostSnapCanvas.height = Math.max(320, Math.round(updatedTarget.height * 0.5));
-    updateOrientationUI();
-  }
 
   if (facingMode === 'environment' && torchOn) {
     const ok = await setTorch(true);
@@ -1448,24 +1311,24 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
   }
 }
 
-let lastVideoTimeSeen = -1;
-let lastVideoAdvanceMs = 0;
+let lastFreezeCheckTime = -1;
+let lastFreezeAdvanceMs = 0;
 
 function render(nowMs = performance.now()) {
-  if (currentStream && startOverlay.style.display === 'none') {
-    const vTrack = currentStream.getVideoTracks()[0];
-    if (!vTrack || vTrack.readyState === 'ended') {
-      requirePowerOnPrompt();
+  if (startOverlay.style.display === 'none') {
+    const vTrack = currentStream ? currentStream.getVideoTracks()[0] : null;
+    if (!currentStream || !vTrack || vTrack.readyState === 'ended') {
+      showPowerOnRecoveryOverlay();
     } else {
       if (video.paused && !video.ended) {
         video.play().catch(() => {});
       }
-      const curVidTime = video.currentTime;
-      if (curVidTime !== lastVideoTimeSeen) {
-        lastVideoTimeSeen = curVidTime;
-        lastVideoAdvanceMs = nowMs;
-      } else if (lastVideoAdvanceMs > 0 && (nowMs - lastVideoAdvanceMs > 2500) && currentMode !== 'err') {
-        requirePowerOnPrompt();
+      const curTime = video.currentTime;
+      if (curTime !== lastFreezeCheckTime) {
+        lastFreezeCheckTime = curTime;
+        lastFreezeAdvanceMs = nowMs;
+      } else if (lastFreezeAdvanceMs > 0 && (nowMs - lastFreezeAdvanceMs > 2500) && currentMode !== 'err') {
+        showPowerOnRecoveryOverlay();
       }
     }
   }
@@ -1775,8 +1638,8 @@ function toggleRecording() {
 // 9. EVENTOS DOS CONTROLES (COM AUTO-SAVE)
 // ==========================================
 btnPower.addEventListener('click', async () => {
-  lastVideoTimeSeen = -1;
-  lastVideoAdvanceMs = performance.now();
+  lastFreezeCheckTime = -1;
+  lastFreezeAdvanceMs = performance.now();
   await startCamera();
   await requestScreenWakeLock();
   startOverlay.style.display = 'none';
