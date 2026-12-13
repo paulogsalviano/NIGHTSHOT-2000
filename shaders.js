@@ -2,7 +2,7 @@ const VERTEX_SHADER_SOURCE = `
   attribute vec2 a_position;
   attribute vec2 a_texCoord;
   varying vec2 v_texCoord;
-  void main() {
+  void renderScenePass() {
     gl_Position = vec4(a_position, 0.0, 1.0);
     v_texCoord = a_texCoord;
   }
@@ -396,14 +396,14 @@ const FRAGMENT_SHADER_SOURCE = `
       outputColor += glassTint * reflection;
     }
 
-    // =========================================================
-    // 4. CAMADA OSD QUEIMADA NO VÍDEO ("NO SIGNAL" / BURN-IN ERR)
-    // =========================================================
+    gl_FragColor = vec4(clamp(outputColor, 0.0, 1.0), 1.0);
+  }
+
+  void main() {
+    renderScenePass();
     vec4 osdSample = texture2D(u_osdTex, v_texCoord);
     if (osdSample.a > 0.01) {
-      outputColor = mix(outputColor, osdSample.rgb, osdSample.a);
+      gl_FragColor = vec4(mix(gl_FragColor.rgb, osdSample.rgb, osdSample.a), 1.0);
     }
-
-    gl_FragColor = vec4(clamp(outputColor, 0.0, 1.0), 1.0);
   }
 `;
