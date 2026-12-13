@@ -22,6 +22,15 @@ const mediaListEl = document.getElementById('media-list');
 const btnCloseModal = document.getElementById('btn-close-modal');
 const btnClearAll = document.getElementById('btn-clear-all');
 
+// Modal de Pré-visualização
+const previewModal = document.getElementById('preview-modal');
+const previewModalTitle = document.getElementById('preview-modal-title');
+const previewStage = document.getElementById('preview-stage');
+const previewInfo = document.getElementById('preview-info');
+const btnPreviewSave = document.getElementById('btn-preview-save');
+const btnPreviewDel = document.getElementById('btn-preview-del');
+const btnClosePreview = document.getElementById('btn-close-preview');
+
 // Sliders & Readouts (ordem: 1 Night mode, 2 Film grain, 3 CCD bloom, 4 Glitch, 5 Fisheye, 6 Zoom)
 const nightSlider = document.getElementById('night-slider');
 const grainSlider = document.getElementById('grain-slider');
@@ -61,11 +70,56 @@ let startTime = performance.now();
 let renderLoopRunning = false;
 let wakeLock = null;
 let sharedAudioCtx = null;
+let activePreviewId = null;
+
+// ==========================================
+// BLOQUEIO DE ZOOM DE TELA (PINÇA / 2 TOQUES)
+// O zoom óptico/digital da câmera no slider ZOOM continua normal
+// ==========================================
+(function lockPageZoom() {
+  let lastTouchEnd = 0;
+
+  document.addEventListener('gesturestart', (e) => {
+    e.preventDefault();
+  }, { passive: false });
+
+  document.addEventListener('gesturechange', (e) => {
+    e.preventDefault();
+  }, { passive: false });
+
+  document.addEventListener('gestureend', (e) => {
+    e.preventDefault();
+  }, { passive: false });
+
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches && e.touches.length > 1) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches && e.touches.length > 1) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouchEnd <= 320) {
+      e.preventDefault();
+    }
+    lastTouchEnd = now;
+  }, { passive: false });
+
+  document.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+  }, { passive: false });
+})();
 
 // Modos de captura:
 // 'std'  -> Standard 30 FPS NightShot
 // 'step' -> Step-Printing 12 FPS + Quadros Fantasmas
-// 'err'  -> Drop-Out / Static Bursts frequentes + "LOW SIGNAL" queimado no vídeo
+// 'err'  -> Falhas naturais espaçadas (Drop-Out / Static Bursts + LOW SIGNAL, Handheld Jitter, Frame Hold)
 // 'trm'  -> Visão Térmica Roxo / Rosa / Vermelho
 const CAPTURE_MODES = ['std', 'step', 'err', 'trm'];
 let lastStepDrawMs = 0;
@@ -84,7 +138,7 @@ const osdCtx = osdCanvas.getContext('2d');
 let lastOsdDrawnState = 'off';
 
 // Armazenamento de mídias capturadas na sessão
-const capturedItems = []; // { id, type, filename, blob, url, dateStr, timeStr, sizeStr }
+const capturedItems = []; // { id, type, filename, blob, url, thumbUrl, dateStr, timeStr, sizeStr }
 
 const RESOLUTIONS = {
   '360':  { width: 360,  height: 640,  label: '360P',   bitrate: 1800000 },
@@ -97,7 +151,7 @@ const RESOLUTIONS = {
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v5';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v7';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -183,10 +237,9 @@ function clearOsdTexture() {
 }
 
 function drawLowSignalOsd(intensity, nowMs) {
-  // Pisca de forma irregular no meio da tela durante rajadas intensas de static burst
-  const blinkPhase = Math.floor(nowMs / 110) % 2 === 0;
-  const jitterX = (Math.random() - 0.5) * 14 * intensity;
-  const jitterY = (Math.random() - 0.5) * 8 * intensity;
+  const blinkPhase = Math.floor(nowMs / 120) % 2 === 0;
+  const jitterX = (Math.random() - 0.5) * 12 * intensity;
+  const jitterY = (Math.random() - 0.5) * 6 * intensity;
 
   osdCtx.clearRect(0, 0, osdCanvas.width, osdCanvas.height);
 
@@ -206,7 +259,6 @@ function drawLowSignalOsd(intensity, nowMs) {
     osdCtx.textAlign = 'center';
     osdCtx.textBaseline = 'middle';
 
-    // Sombra preta sólida estilo OSD de videocassete / TV de tubo
     osdCtx.fillStyle = '#000000';
     osdCtx.fillText('LOW SIGNAL', cx + 3, cy + 3);
 
@@ -222,6 +274,15 @@ function drawLowSignalOsd(intensity, nowMs) {
   gl.activeTexture(gl.TEXTURE0);
 }
 
+function resetErrDirector(nowMs = performance.now()) {
+  errDirector.activeEffect = null;
+  errDirector.effectEndTime = 0;
+  errDirector.intensity = 0.0;
+  errDirector.nextEventTime = nowMs + 2200 + Math.random() * 2600;
+  errDirector.lastType = null;
+  clearOsdTexture();
+}
+
 function updateModeUI() {
   btnMode.classList.remove('mode-step', 'mode-err', 'mode-trm');
   if (currentMode === 'step') {
@@ -232,8 +293,9 @@ function updateModeUI() {
   } else if (currentMode === 'err') {
     btnMode.textContent = 'MODE: ERR';
     btnMode.classList.add('mode-err');
-    hudIrTag.textContent = 'TAPE ERR [BURST]';
+    hudIrTag.textContent = 'SYS ERR [AUTO]';
     resetGhostFrames();
+    resetErrDirector(performance.now());
   } else if (currentMode === 'trm') {
     btnMode.textContent = 'MODE: TRM';
     btnMode.classList.add('mode-trm');
@@ -273,7 +335,7 @@ function syncControlsFromParams() {
 }
 
 // ==========================================
-// 2. MOTOR DE GLITCH & STATIC BURSTS (MODE: ERR)
+// 2. MOTOR DE GLITCH & DIRETOR DE FALHAS (MODE: ERR)
 // ==========================================
 const glitchState = {
   isBursting: false,
@@ -309,60 +371,94 @@ function updateGlitchState(nowMs) {
   }
 }
 
-// Rajadas frequentes e aleatórias de Drop-Out / Static Bursts no MODE: ERR
-const errStaticState = {
-  isBursting: false,
-  burstEndTime: 0,
-  nextBurstTime: performance.now() + 500,
-  currentIntensity: 0.0
+const errDirector = {
+  activeEffect: null,
+  effectEndTime: 0,
+  nextEventTime: performance.now() + 2500,
+  intensity: 0.0,
+  lastType: null
 };
 
-function updateErrStaticState(nowMs) {
+function updateErrDirector(nowMs) {
   if (currentMode !== 'err') {
-    errStaticState.isBursting = false;
-    errStaticState.currentIntensity = 0.0;
-    clearOsdTexture();
-    return 0.0;
+    if (errDirector.activeEffect !== null) {
+      errDirector.activeEffect = null;
+      errDirector.intensity = 0.0;
+      clearOsdTexture();
+    }
+    return { staticBurst: 0.0, jitter: 0.0, frameHold: false };
   }
 
-  if (errStaticState.isBursting) {
-    if (nowMs >= errStaticState.burstEndTime) {
-      errStaticState.isBursting = false;
-      errStaticState.currentIntensity = 0.0;
-      // Pausas curtas entre rajadas (320ms a 1450ms) para ser frequente e imprevisível
-      errStaticState.nextBurstTime = nowMs + 320 + Math.random() * 1130;
+  if (errDirector.activeEffect !== null) {
+    if (nowMs >= errDirector.effectEndTime) {
+      errDirector.activeEffect = null;
+      errDirector.intensity = 0.0;
       clearOsdTexture();
-      return 0.0;
+      errDirector.nextEventTime = nowMs + 3200 + Math.random() * 4600;
+      return { staticBurst: 0.0, jitter: 0.0, frameHold: false };
     }
-    // Oscila levemente dentro da própria rajada
-    const pulse = Math.min(1.0, Math.max(0.25, errStaticState.currentIntensity + (Math.random() - 0.5) * 0.22));
-    if (pulse >= 0.56) {
-      drawLowSignalOsd(pulse, nowMs);
-    } else {
-      clearOsdTexture();
-    }
-    return pulse;
-  } else {
-    if (nowMs >= errStaticState.nextBurstTime) {
-      errStaticState.isBursting = true;
-      // Intensidade aleatória (0.30 leve até 1.0 pesadão que dispara "LOW SIGNAL")
-      const roll = Math.random();
-      errStaticState.currentIntensity = roll < 0.42
-        ? (0.32 + Math.random() * 0.24)
-        : (0.60 + Math.random() * 0.40);
-      const duration = 180 + Math.random() * (340 + errStaticState.currentIntensity * 420);
-      errStaticState.burstEndTime = nowMs + duration;
 
-      if (errStaticState.currentIntensity >= 0.56) {
-        drawLowSignalOsd(errStaticState.currentIntensity, nowMs);
+    if (errDirector.activeEffect === 'static') {
+      const pulse = Math.min(
+        1.0,
+        Math.max(0.24, errDirector.intensity + (Math.random() - 0.5) * 0.18)
+      );
+      if (pulse >= 0.62) {
+        drawLowSignalOsd(pulse, nowMs);
       } else {
         clearOsdTexture();
       }
-      return errStaticState.currentIntensity;
+      return { staticBurst: pulse, jitter: 0.0, frameHold: false };
     }
-    clearOsdTexture();
-    return 0.0;
+
+    if (errDirector.activeEffect === 'jitter') {
+      clearOsdTexture();
+      return { staticBurst: 0.0, jitter: errDirector.intensity, frameHold: false };
+    }
+
+    if (errDirector.activeEffect === 'hold') {
+      clearOsdTexture();
+      return { staticBurst: 0.0, jitter: 0.0, frameHold: true };
+    }
   }
+
+  if (nowMs >= errDirector.nextEventTime) {
+    const candidates = ['static', 'jitter', 'hold'].filter(t => t !== errDirector.lastType);
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    errDirector.activeEffect = chosen;
+    errDirector.lastType = chosen;
+
+    if (chosen === 'static') {
+      const heavyRoll = Math.random();
+      errDirector.intensity = heavyRoll < 0.50
+        ? (0.30 + Math.random() * 0.26)
+        : (0.64 + Math.random() * 0.36);
+      const duration = 260 + Math.random() * (360 + errDirector.intensity * 420);
+      errDirector.effectEndTime = nowMs + duration;
+
+      if (errDirector.intensity >= 0.62) {
+        drawLowSignalOsd(errDirector.intensity, nowMs);
+      }
+      return { staticBurst: errDirector.intensity, jitter: 0.0, frameHold: false };
+    }
+
+    if (chosen === 'jitter') {
+      errDirector.intensity = 0.45 + Math.random() * 0.55;
+      const duration = 350 + Math.random() * 550;
+      errDirector.effectEndTime = nowMs + duration;
+      return { staticBurst: 0.0, jitter: errDirector.intensity, frameHold: false };
+    }
+
+    if (chosen === 'hold') {
+      errDirector.intensity = 1.0;
+      const duration = 180 + Math.random() * 240;
+      errDirector.effectEndTime = nowMs + duration;
+      return { staticBurst: 0.0, jitter: 0.0, frameHold: true };
+    }
+  }
+
+  clearOsdTexture();
+  return { staticBurst: 0.0, jitter: 0.0, frameHold: false };
 }
 
 // ==========================================
@@ -393,7 +489,7 @@ function formatFileSize(bytes) {
 }
 
 // ==========================================
-// 4. LISTA DE MÍDIAS & BOTÃO SAVE (N)
+// 4. LISTA DE MÍDIAS, PRÉ-VISUALIZAÇÃO & DEL
 // ==========================================
 function updateSaveButtonCounter() {
   const count = capturedItems.length;
@@ -403,6 +499,129 @@ function updateSaveButtonCounter() {
     btnSaveOpen.classList.remove('hidden');
   } else {
     btnSaveOpen.classList.add('hidden');
+  }
+}
+
+function findMediaItemById(id) {
+  return capturedItems.find(item => item.id === id) || null;
+}
+
+function createVideoThumbnailUrl(videoUrl) {
+  return new Promise((resolve) => {
+    try {
+      const tempVid = document.createElement('video');
+      tempVid.src = videoUrl;
+      tempVid.muted = true;
+      tempVid.playsInline = true;
+      tempVid.preload = 'metadata';
+
+      let resolved = false;
+      const finish = (urlOut) => {
+        if (resolved) return;
+        resolved = true;
+        resolve(urlOut || videoUrl);
+      };
+
+      const snap = () => {
+        try {
+          const w = tempVid.videoWidth || 180;
+          const h = tempVid.videoHeight || 320;
+          const thumbCanvas = document.createElement('canvas');
+          thumbCanvas.width = 180;
+          thumbCanvas.height = 320;
+          const ctx = thumbCanvas.getContext('2d');
+          ctx.drawImage(tempVid, 0, 0, thumbCanvas.width, thumbCanvas.height);
+          thumbCanvas.toBlob((b) => {
+            if (b) {
+              finish(URL.createObjectURL(b));
+            } else {
+              finish(videoUrl);
+            }
+          }, 'image/jpeg', 0.8);
+        } catch (e) {
+          finish(videoUrl);
+        }
+      };
+
+      tempVid.addEventListener('loadeddata', () => {
+        if (tempVid.duration && isFinite(tempVid.duration) && tempVid.duration > 0.15) {
+          tempVid.currentTime = Math.min(0.25, tempVid.duration * 0.2);
+          tempVid.addEventListener('seeked', snap, { once: true });
+        } else {
+          snap();
+        }
+      }, { once: true });
+
+      tempVid.addEventListener('error', () => finish(videoUrl), { once: true });
+      setTimeout(() => finish(videoUrl), 1200);
+    } catch (e) {
+      resolve(videoUrl);
+    }
+  });
+}
+
+function openPreviewModal(itemId) {
+  const item = findMediaItemById(itemId);
+  if (!item) return;
+
+  activePreviewId = item.id;
+  previewModalTitle.textContent = item.type === 'photo' ? 'PREVIEW [FOTO 9:16]' : 'PREVIEW [VÍDEO 9:16]';
+  previewStage.innerHTML = '';
+
+  if (item.type === 'photo') {
+    const img = document.createElement('img');
+    img.className = 'preview-media-el';
+    img.src = item.url;
+    img.alt = item.filename;
+    previewStage.appendChild(img);
+  } else {
+    const vid = document.createElement('video');
+    vid.className = 'preview-media-el';
+    vid.src = item.url;
+    vid.controls = true;
+    vid.autoplay = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    previewStage.appendChild(vid);
+    vid.play().catch(() => {});
+  }
+
+  previewInfo.innerHTML = `
+    <span>${item.dateStr} • ${item.timeStr}</span>
+    <span>TAM: ${item.sizeStr}</span>
+  `;
+
+  previewModal.classList.remove('hidden');
+}
+
+function closePreviewModal() {
+  const activeVid = previewStage.querySelector('video');
+  if (activeVid) {
+    activeVid.pause();
+    activeVid.removeAttribute('src');
+    activeVid.load();
+  }
+  previewStage.innerHTML = '';
+  activePreviewId = null;
+  previewModal.classList.add('hidden');
+  ensureVideoPlaying();
+}
+
+function deleteMediaItemById(itemId) {
+  const idx = capturedItems.findIndex(item => item.id === itemId);
+  if (idx === -1) return;
+
+  const [removed] = capturedItems.splice(idx, 1);
+  if (removed.url) URL.revokeObjectURL(removed.url);
+  if (removed.thumbUrl && removed.thumbUrl !== removed.url) {
+    URL.revokeObjectURL(removed.thumbUrl);
+  }
+
+  updateSaveButtonCounter();
+  renderMediaList();
+
+  if (activePreviewId === itemId) {
+    closePreviewModal();
   }
 }
 
@@ -425,25 +644,24 @@ function renderMediaList() {
 
     const thumbWrap = document.createElement('div');
     thumbWrap.className = 'media-thumb-wrap';
+    thumbWrap.title = 'Toque para pré-visualizar';
 
-    if (item.type === 'photo') {
-      const img = document.createElement('img');
-      img.className = 'media-thumb';
-      img.src = item.url;
-      img.alt = item.filename;
-      thumbWrap.appendChild(img);
-    } else {
-      const vid = document.createElement('video');
-      vid.className = 'media-thumb';
-      vid.src = item.url;
-      vid.muted = true;
-      vid.playsInline = true;
-      vid.preload = 'metadata';
-      thumbWrap.appendChild(vid);
-    }
+    const img = document.createElement('img');
+    img.className = 'media-thumb';
+    img.src = item.type === 'photo' ? item.url : (item.thumbUrl || item.url);
+    img.alt = item.filename;
+    thumbWrap.appendChild(img);
+
+    const badge = document.createElement('span');
+    badge.className = 'media-thumb-badge';
+    badge.textContent = item.type === 'photo' ? 'IMG' : 'VID';
+    thumbWrap.appendChild(badge);
+
+    thumbWrap.addEventListener('click', () => openPreviewModal(item.id));
 
     const meta = document.createElement('div');
     meta.className = 'media-meta';
+    meta.title = 'Toque para pré-visualizar';
 
     const kind = document.createElement('span');
     kind.className = `media-kind ${item.type === 'video' ? 'video' : ''}`;
@@ -460,16 +678,36 @@ function renderMediaList() {
     meta.appendChild(kind);
     meta.appendChild(dt);
     meta.appendChild(sz);
+    meta.addEventListener('click', () => openPreviewModal(item.id));
+
+    const actionsBox = document.createElement('div');
+    actionsBox.className = 'media-item-actions';
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
     saveBtn.className = 'hw-btn media-save-btn';
     saveBtn.textContent = 'SAVE';
-    saveBtn.addEventListener('click', () => triggerSingleDownload(item));
+    saveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerSingleDownload(item);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'hw-btn del-btn';
+    delBtn.textContent = 'DEL';
+    delBtn.title = 'Apagar esta captura';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteMediaItemById(item.id);
+    });
+
+    actionsBox.appendChild(saveBtn);
+    actionsBox.appendChild(delBtn);
 
     row.appendChild(thumbWrap);
     row.appendChild(meta);
-    row.appendChild(saveBtn);
+    row.appendChild(actionsBox);
 
     mediaListEl.appendChild(row);
   }
@@ -481,6 +719,9 @@ function openMediaModal() {
 }
 
 function closeMediaModal() {
+  if (!previewModal.classList.contains('hidden')) {
+    closePreviewModal();
+  }
   mediaModal.classList.add('hidden');
   ensureVideoPlaying();
 }
@@ -500,12 +741,13 @@ function triggerSingleDownload(item) {
   }, 350);
 }
 
-function addCapturedMedia(type, blob, filename) {
+async function addCapturedMedia(type, blob, filename) {
   if (!blob) return;
   const nowDate = new Date();
   const { dateStr, timeStr } = formatDateAndTime(nowDate);
   const sizeStr = formatFileSize(blob.size);
   const url = URL.createObjectURL(blob);
+  const thumbUrl = type === 'video' ? await createVideoThumbnailUrl(url) : url;
 
   capturedItems.push({
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -513,6 +755,7 @@ function addCapturedMedia(type, blob, filename) {
     filename,
     blob,
     url,
+    thumbUrl,
     dateStr,
     timeStr,
     sizeStr
@@ -525,9 +768,15 @@ function addCapturedMedia(type, blob, filename) {
 }
 
 function clearAllCapturedMedia() {
+  if (!previewModal.classList.contains('hidden')) {
+    closePreviewModal();
+  }
   while (capturedItems.length > 0) {
     const item = capturedItems.pop();
     if (item.url) URL.revokeObjectURL(item.url);
+    if (item.thumbUrl && item.thumbUrl !== item.url) {
+      URL.revokeObjectURL(item.thumbUrl);
+    }
   }
   updateSaveButtonCounter();
   renderMediaList();
@@ -649,6 +898,7 @@ const uBloom = gl.getUniformLocation(program, 'u_bloom');
 const uGlitchActive = gl.getUniformLocation(program, 'u_glitchActive');
 const uGlitchSeed = gl.getUniformLocation(program, 'u_glitchSeed');
 const uStaticBurst = gl.getUniformLocation(program, 'u_staticBurst');
+const uJitterAmount = gl.getUniformLocation(program, 'u_jitterAmount');
 const uThermalMode = gl.getUniformLocation(program, 'u_thermalMode');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
 
@@ -779,10 +1029,10 @@ function pushGhostFrameFromCanvas() {
   gl.activeTexture(gl.TEXTURE0);
 }
 
-function drawFrame(nowMs = performance.now()) {
+function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
     const activeGlitch = updateGlitchState(nowMs);
-    const activeStatic = updateErrStaticState(nowMs);
+    const errState = updateErrDirector(nowMs);
     const isStep = currentMode === 'step';
     const isThermal = currentMode === 'trm' ? 1.0 : 0.0;
     const mix1 = isStep && hasGhost1 ? 0.34 : 0.0;
@@ -790,7 +1040,10 @@ function drawFrame(nowMs = performance.now()) {
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+
+    if (!errState.frameHold || forceFreshFrame) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    }
 
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(uResolution, canvas.width, canvas.height);
@@ -803,7 +1056,8 @@ function drawFrame(nowMs = performance.now()) {
     gl.uniform1f(uBloom, params.bloom);
     gl.uniform1f(uGlitchActive, activeGlitch);
     gl.uniform1f(uGlitchSeed, glitchState.seed);
-    gl.uniform1f(uStaticBurst, activeStatic);
+    gl.uniform1f(uStaticBurst, errState.staticBurst);
+    gl.uniform1f(uJitterAmount, errState.jitter);
     gl.uniform1f(uThermalMode, isThermal);
     gl.uniform1f(uMirror, params.mirror);
     gl.uniform1f(uGhostMix1, mix1);
@@ -823,7 +1077,7 @@ function render(nowMs = performance.now()) {
   }
 
   if (currentMode === 'step') {
-    const stepIntervalMs = 1000 / 12; // ~83.33 ms (12 FPS)
+    const stepIntervalMs = 1000 / 12;
     if (nowMs - lastStepDrawMs >= stepIntervalMs) {
       lastStepDrawMs = nowMs;
       drawFrame(nowMs);
@@ -883,7 +1137,7 @@ function playShutterSound() {
 function capturePhoto() {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
 
-  drawFrame(performance.now());
+  drawFrame(performance.now(), true);
   playShutterSound();
 
   shutterFlash.classList.add('active');
@@ -894,7 +1148,7 @@ function capturePhoto() {
   canvas.toBlob(async (blob) => {
     if (!blob) return;
     const filename = `NIGHTSHOT_2000_PHOTO_${target.label}_${Date.now()}.jpg`;
-    addCapturedMedia('photo', blob, filename);
+    await addCapturedMedia('photo', blob, filename);
     await ensureVideoPlaying();
   }, 'image/jpeg', 0.94);
 }
@@ -940,7 +1194,7 @@ function toggleRecording() {
       const ext = selectedMime.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(recordedChunks, { type: selectedMime || 'video/mp4' });
       const filename = `NIGHTSHOT_2000_VIDEO_${target.label}_${Date.now()}.${ext}`;
-      addCapturedMedia('video', blob, filename);
+      await addCapturedMedia('video', blob, filename);
       resSelect.disabled = false;
       btnMode.disabled = false;
 
@@ -1016,9 +1270,24 @@ btnSaveOpen.addEventListener('click', openMediaModal);
 btnCloseModal.addEventListener('click', closeMediaModal);
 btnClearAll.addEventListener('click', clearAllCapturedMedia);
 
+btnClosePreview.addEventListener('click', closePreviewModal);
+btnPreviewSave.addEventListener('click', () => {
+  const item = findMediaItemById(activePreviewId);
+  if (item) triggerSingleDownload(item);
+});
+btnPreviewDel.addEventListener('click', () => {
+  if (activePreviewId) deleteMediaItemById(activePreviewId);
+});
+
 mediaModal.addEventListener('click', (e) => {
   if (e.target === mediaModal) {
     closeMediaModal();
+  }
+});
+
+previewModal.addEventListener('click', (e) => {
+  if (e.target === previewModal) {
+    closePreviewModal();
   }
 });
 

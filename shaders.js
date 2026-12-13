@@ -28,6 +28,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_glitchActive;  // 0.0 a 1.0 (rajada intermitente de glitch de fita MiniDV)
   uniform float u_glitchSeed;    // Semente aleatória da rajada atual
   uniform float u_staticBurst;   // 0.0 a 1.0 (rajada de Drop-Out / Static Bursts no modo ERR)
+  uniform float u_jitterAmount;  // 0.0 a 1.0 (handheld jitter / engasgo mecânico no modo ERR)
   uniform float u_thermalMode;   // 1.0 = Visão Térmica Roxo / Rosa / Vermelho, 0.0 = NightShot
   uniform float u_mirror;        // 1.0 = câmera frontal, 0.0 = traseira
 
@@ -126,7 +127,7 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
     // =========================================================
-    // 1. GLITCH DE TIRINHAS DO PRÓPRIO QUADRO (pós-fisheye)
+    // 1. GLITCH DE TIRINHAS DO PRÓPRIO QUADRO + HANDHELD JITTER
     // =========================================================
     float glitchShiftX = 0.0;
     float glitchRollY = 0.0;
@@ -155,6 +156,24 @@ const FRAGMENT_SHADER_SOURCE = `
 
       float fSeed = hash1(tStep * 2.3 + u_glitchSeed * 7.0);
       frameFlicker = mix(1.0, 0.78 + fSeed * 0.42, clamp(u_glitchActive * 0.65, 0.0, 0.65));
+    }
+
+    // Handheld Jitter mecânico natural (vibração orgânica de estabilizador falhando)
+    if (u_jitterAmount > 0.001) {
+      float jx = (
+        sin(u_time * 29.0) * 0.45 +
+        sin(u_time * 67.0 + 1.3) * 0.35 +
+        (hash1(floor(u_time * 36.0)) - 0.5) * 0.6
+      ) * 0.016 * u_jitterAmount;
+
+      float jy = (
+        cos(u_time * 33.0 + 0.7) * 0.50 +
+        sin(u_time * 74.0) * 0.30 +
+        (hash1(floor(u_time * 36.0) + 19.0) - 0.5) * 0.6
+      ) * 0.022 * u_jitterAmount;
+
+      glitchShiftX += jx;
+      glitchRollY += jy;
     }
 
     // Drop-out horizontal tear extra quando u_staticBurst está ativo (MODE: ERR)
@@ -271,12 +290,10 @@ const FRAGMENT_SHADER_SOURCE = `
       vec2 staticCell = floor(v_texCoord * vec2(260.0, 460.0));
       float snowNoise = hash(staticCell + vec2(stTime * 17.3, stTime * 9.1));
 
-      // Faixas horizontais grossas de chuvisco/estática de fita + dropouts brancos/pretos
       float stripeGroup = floor(v_texCoord.y * 34.0);
       float stripeProb = hash(vec2(stripeGroup, stTime * 1.3));
       float bandSnowMask = step(1.0 - u_staticBurst * 0.72, stripeProb);
 
-      // Pontos de dropout (riscos brancos/estática pura) espalhados pelo quadro
       float dropoutDot = step(1.0 - u_staticBurst * 0.28, hash(vec2(floor(v_texCoord.x * 140.0), floor(v_texCoord.y * 320.0) + stTime)));
 
       float staticIntensity = clamp((bandSnowMask * 0.85 + dropoutDot * 0.75) * u_staticBurst, 0.0, 1.0);

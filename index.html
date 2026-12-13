@@ -2,13 +2,13 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.25</title>
+  <title>NIGHTSHOT 2000 // V2.27</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=225" />
+  <link rel="stylesheet" href="style.css?v=227" />
 </head>
 <body>
   <div class="handycam-chassis">
@@ -168,10 +168,26 @@
     </div>
   </div>
 
+  <!-- Modal de Pré-visualização de Foto / Vídeo -->
+  <div id="preview-modal" class="media-modal hidden" role="dialog" aria-modal="true" aria-labelledby="preview-modal-title">
+    <div class="preview-modal-box">
+      <div class="media-modal-header">
+        <span id="preview-modal-title" class="media-modal-title">PREVIEW</span>
+        <div class="media-modal-actions">
+          <button id="btn-preview-save" class="hw-btn media-save-btn">SAVE</button>
+          <button id="btn-preview-del" class="hw-btn del-btn">DEL</button>
+          <button id="btn-close-preview" class="hw-btn close-btn" title="Fechar pré-visualização">X</button>
+        </div>
+      </div>
+      <div id="preview-stage" class="preview-stage"></div>
+      <div id="preview-info" class="preview-info"></div>
+    </div>
+  </div>
+
   <!-- Elemento de vídeo oculto (playsinline obrigatório no iOS Safari) -->
   <video id="camera-feed" playsinline muted autoplay style="display:none;"></video>
 
-  <script src="shaders.js?v=225"></script>
-  <script src="app.js?v=225"></script>
+  <script src="shaders.js?v=227"></script>
+  <script src="app.js?v=227"></script>
 </body>
 </html>
