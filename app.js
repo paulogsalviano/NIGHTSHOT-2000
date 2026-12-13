@@ -76,6 +76,7 @@ let mediaRecorder = null;
 let recordedChunks = [];
 let isRecording = false;
 let recStartTime = 0;
+let lastRecDurationMs = 0;
 let startTime = performance.now();
 let renderLoopRunning = false;
 let wakeLock = null;
@@ -763,6 +764,9 @@ function openPreviewModal(itemId) {
     vid.autoplay = true;
     vid.loop = true;
     vid.playsInline = true;
+    if (item.durationSec) {
+      attachSafeDurationGuard(vid, item.durationSec);
+    }
     previewStage.appendChild(vid);
     vid.play().catch(() => {});
   }
@@ -930,6 +934,10 @@ async function addCapturedMedia(type, blob, filename) {
   const url = URL.createObjectURL(blob);
   const thumbUrl = type === 'video' ? await createVideoThumbnailUrl(url) : url;
 
+  const durationSec = type === 'video' && lastRecDurationMs > 0
+    ? Math.max(0.1, Number((lastRecDurationMs / 1000).toFixed(1)))
+    : null;
+
   capturedItems.push({
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     type,
@@ -939,7 +947,8 @@ async function addCapturedMedia(type, blob, filename) {
     thumbUrl,
     dateStr,
     timeStr,
-    sizeStr
+    sizeStr,
+    durationSec
   });
 
   updateSaveButtonCounter();
@@ -1346,6 +1355,80 @@ function playShutterSound() {
 // ==========================================
 // 8. CAPTURA DE FOTO E VÍDEO
 // ==========================================
+
+// ==========================================
+// 8B. CORREÇÃO DE METADADOS DE DURAÇÃO (WEBM / MP4)
+// ==========================================
+function writeDoubleBE(val) {
+  const buf = new ArrayBuffer(8);
+  const view = new DataView(buf);
+  view.setFloat64(0, val, false);
+  return new Uint8Array(buf);
+}
+
+function patchWebmDuration(uint8, durationMs) {
+  // Procura elemento Duration (ID 0x44 0x89) dentro do Info do Matroska/WebM
+  for (let i = 0; i < uint8.length - 10; i++) {
+    if (uint8[i] === 0x44 && uint8[i + 1] === 0x89) {
+      const sizeByte = uint8[i + 2];
+      // Float 64-bit tem sizeByte 0x88 (8 bytes)
+      if (sizeByte === 0x88 && i + 10 < uint8.length) {
+        const bytes = writeDoubleBE(Math.max(100, durationMs));
+        for (let b = 0; b < 8; b++) {
+          uint8[i + 3 + b] = bytes[b];
+        }
+        return true;
+      }
+      // Float 32-bit tem sizeByte 0x84 (4 bytes)
+      if (sizeByte === 0x84 && i + 6 < uint8.length) {
+        const f32 = new Float32Array([Math.max(100, durationMs)]);
+        const fBytes = new Uint8Array(f32.buffer).slice().reverse();
+        for (let b = 0; b < 4; b++) {
+          uint8[i + 3 + b] = fBytes[b];
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function normalizeRecordedVideoBlob(rawBlob, mimeType, recordedDurationMs) {
+  const safeDurationMs = Math.max(100, Math.round(recordedDurationMs || 0));
+  if (!rawBlob || rawBlob.size === 0) return rawBlob;
+
+  // Tenta embutir a duração real diretamente no cabeçalho WebM quando aplicável
+  if (mimeType && mimeType.includes('webm')) {
+    try {
+      const ab = await rawBlob.arrayBuffer();
+      const arr = new Uint8Array(ab);
+      const patched = patchWebmDuration(arr, safeDurationMs);
+      if (patched) {
+        return new Blob([arr], { type: rawBlob.type || mimeType });
+      }
+    } catch (e) {}
+  }
+
+  return rawBlob;
+}
+
+function attachSafeDurationGuard(vidEl, expectedSeconds) {
+  if (!vidEl || !expectedSeconds || expectedSeconds <= 0) return;
+  const maxAllowedSec = expectedSeconds + 2.0;
+
+  const enforceBounds = () => {
+    try {
+      if (!isFinite(vidEl.duration) || vidEl.duration <= 0 || vidEl.duration > maxAllowedSec) {
+        if (vidEl.currentTime >= expectedSeconds) {
+          vidEl.currentTime = 0;
+        }
+      }
+    } catch (e) {}
+  };
+
+  vidEl.addEventListener('timeupdate', enforceBounds);
+}
+
 function capturePhoto() {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
 
@@ -1403,8 +1486,12 @@ function toggleRecording() {
       canvasStream.getVideoTracks().forEach(t => t.stop());
       if (clonedAudioTrack) clonedAudioTrack.stop();
 
+      const elapsedMs = Math.max(100, performance.now() - recStartTime);
+      lastRecDurationMs = elapsedMs;
+
       const ext = selectedMime.includes('mp4') ? 'mp4' : 'webm';
-      const blob = new Blob(recordedChunks, { type: selectedMime || 'video/mp4' });
+      const rawBlob = new Blob(recordedChunks, { type: selectedMime || 'video/mp4' });
+      const blob = await normalizeRecordedVideoBlob(rawBlob, selectedMime, elapsedMs);
       const filename = `NIGHTSHOT_2000_VIDEO_${target.label}_${Date.now()}.${ext}`;
       await addCapturedMedia('video', blob, filename);
       resSelect.disabled = false;
