@@ -47,7 +47,7 @@ const valGlitch = document.getElementById('val-glitch');
 const valFisheye = document.getElementById('val-fisheye');
 const valZoom = document.getElementById('val-zoom');
 
-// HUD
+// HUD 9:16 (Vertical)
 const hudOverlay = document.getElementById('hud-overlay');
 const recIndicator = document.getElementById('rec-indicator');
 const timecodeEl = document.getElementById('timecode');
@@ -59,6 +59,15 @@ const hudZoomVal = document.getElementById('hud-zoom-val');
 const hudGrainVal = document.getElementById('hud-grain-val');
 const hudBloomVal = document.getElementById('hud-bloom-val');
 const hudDate = document.getElementById('hud-date');
+
+// HUD 16:9 (Horizontal)
+const hudLandscape16x9 = document.getElementById('hud-landscape-16x9');
+const l16RecIndicator = document.getElementById('l16-rec-indicator');
+const l16Timecode = document.getElementById('l16-timecode');
+const l16IrTag = document.getElementById('l16-ir-tag');
+const l16ResLabel = document.getElementById('l16-res-label');
+const l16Telemetry = document.getElementById('l16-telemetry');
+const l16Date = document.getElementById('l16-date');
 
 let currentStream = null;
 let facingMode = 'environment';
@@ -225,6 +234,16 @@ const params = {
   mirror: 0.0
 };
 
+function syncLandscapeHudTexts() {
+  l16RecIndicator.textContent = recIndicator.textContent;
+  l16RecIndicator.className = recIndicator.className;
+  l16Timecode.textContent = timecodeEl.textContent;
+  l16IrTag.textContent = hudIrTag.textContent;
+  l16ResLabel.textContent = `${RESOLUTIONS[currentResKey].label} 16:9`;
+  l16Telemetry.textContent = `${hudFlashState.textContent} ${hudFisheyeVal.textContent} ${hudZoomVal.textContent} ${hudGrainVal.textContent} ${hudBloomVal.textContent}`;
+  l16Date.textContent = hudDate.textContent;
+}
+
 function resetGhostFrames() {
   hasGhost1 = false;
   hasGhost2 = false;
@@ -252,11 +271,11 @@ function clearOsdTexture() {
   uploadOsdCanvas();
 }
 
-function renderBurnedHudAndError(ctx, w, h, landscape, blinkHudOn, showRedError, nowMs) {
+function renderBurnedHudAndError(ctx, w, h, landscape, blinkHudOn, showRedError) {
   const recText = recIndicator.textContent || 'STBY';
   const tcText = timecodeEl.textContent || '00:00:00:00';
   const tagText = hudIrTag.textContent || 'SYS ERR [AUTO]';
-  const resText = hudResLabel.textContent || `720P ${landscape ? '16:9' : '9:16'}`;
+  const resText = `${RESOLUTIONS[currentResKey].label} ${landscape ? '16:9' : '9:16'}`;
   const teleText = `${hudFlashState.textContent} ${hudFisheyeVal.textContent} ${hudZoomVal.textContent} ${hudGrainVal.textContent} ${hudBloomVal.textContent}`;
   const dateText = hudDate.textContent || '12 DEC 2000';
 
@@ -268,30 +287,39 @@ function renderBurnedHudAndError(ctx, w, h, landscape, blinkHudOn, showRedError,
     ctx.strokeStyle = 'rgba(77, 255, 115, 0.76)';
 
     if (landscape) {
-      const padX = Math.round(w * 0.045);
-      const padY = Math.round(h * 0.045);
-      const fontSm = Math.max(15, Math.round(w * 0.022));
-      const fontXs = Math.max(13, Math.round(w * 0.019));
+      // HUD 16:9 rotacionado horizontalmente para leitura deitada dentro do visor
+      const hudW = h * 0.92;
+      const hudH = hudW * (9 / 16);
+      const padX = Math.round(hudW * 0.035);
+      const padY = Math.round(hudH * 0.055);
+      const fontTop = Math.max(14, Math.round(hudW * 0.022));
+      const fontBot = Math.max(12, Math.round(hudW * 0.019));
 
-      ctx.font = `bold ${fontSm}px "Courier New", Courier, monospace`;
+      ctx.translate(w * 0.5, h * 0.5);
+      ctx.rotate(Math.PI / 2);
+
+      ctx.font = `bold ${fontTop}px "Courier New", Courier, monospace`;
       ctx.textBaseline = 'top';
       ctx.textAlign = 'left';
-      ctx.fillText(recText, padX, padY);
-      ctx.fillText(tcText, padX, padY + fontSm + 4);
+      ctx.fillText(`${recText} ${tcText}`, -hudW * 0.5 + padX, -hudH * 0.5 + padY);
 
       ctx.textAlign = 'center';
-      ctx.fillText(tagText, w * 0.5, padY + 2);
+      ctx.fillText(tagText, 0, -hudH * 0.5 + padY);
 
       ctx.textAlign = 'right';
-      ctx.fillText(resText, w - padX, padY);
+      ctx.fillText(resText, hudW * 0.5 - padX, -hudH * 0.5 + padY);
 
       ctx.textBaseline = 'bottom';
-      ctx.font = `bold ${fontXs}px "Courier New", Courier, monospace`;
+      ctx.font = `bold ${fontBot}px "Courier New", Courier, monospace`;
       ctx.textAlign = 'left';
-      ctx.fillText(teleText, padX, h - padY - fontXs - 4);
+      ctx.fillText(teleText, -hudW * 0.5 + padX, hudH * 0.5 - padY);
 
       ctx.textAlign = 'right';
-      ctx.fillText(dateText, w - padX, h - padY);
+      ctx.fillText(dateText, hudW * 0.5 - padX, hudH * 0.5 - padY);
+
+      const boxSize = Math.round(hudH * 0.09);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-boxSize * 0.5, -boxSize * 0.5, boxSize, boxSize);
     } else {
       const padX = Math.round(w * 0.032);
       const padY = Math.round(h * 0.024);
@@ -316,39 +344,47 @@ function renderBurnedHudAndError(ctx, w, h, landscape, blinkHudOn, showRedError,
 
       ctx.textAlign = 'right';
       ctx.fillText(dateText, w - padX, h - padY);
+
+      const boxSize = Math.round(Math.min(w, h) * 0.036);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(w * 0.5 - boxSize * 0.5, h * 0.5 - boxSize * 0.5, boxSize, boxSize);
     }
 
-    // Mira central burn-in sutil
-    const boxSize = Math.round(Math.min(w, h) * 0.036);
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(w * 0.5 - boxSize * 0.5, h * 0.5 - boxSize * 0.5, boxSize, boxSize);
     ctx.restore();
   }
 
   // Aviso "error" vermelho em lugar discreto da tela
   if (showRedError) {
     ctx.save();
-    const errFont = landscape
-      ? Math.max(13, Math.round(w * 0.018))
-      : Math.max(14, Math.round(w * 0.021));
-    ctx.font = `bold ${errFont}px "Courier New", Courier, monospace`;
-    ctx.textBaseline = 'bottom';
-
     const jx = (Math.random() - 0.5) * 3;
     const jy = (Math.random() - 0.5) * 2;
 
     if (landscape) {
-      const ex = Math.round(w * 0.045) + jx;
-      const ey = Math.round(h - h * 0.045 - errFont - 24) + jy;
+      const hudW = h * 0.92;
+      const hudH = hudW * (9 / 16);
+      const errFont = Math.max(13, Math.round(hudW * 0.021));
+      ctx.translate(w * 0.5, h * 0.5);
+      ctx.rotate(Math.PI / 2);
+      ctx.font = `bold ${errFont}px "Courier New", Courier, monospace`;
+      ctx.textBaseline = 'bottom';
       ctx.textAlign = 'left';
+
+      const ex = -hudW * 0.5 + Math.round(hudW * 0.035) + jx;
+      const ey = hudH * 0.5 - Math.round(hudH * 0.055) - errFont - 6 + jy;
+
       ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
       ctx.fillText('error', ex + 1, ey + 1);
       ctx.fillStyle = 'rgba(255, 42, 42, 0.92)';
       ctx.fillText('error', ex, ey);
     } else {
+      const errFont = Math.max(14, Math.round(w * 0.021));
+      ctx.font = `bold ${errFont}px "Courier New", Courier, monospace`;
+      ctx.textBaseline = 'bottom';
+      ctx.textAlign = 'left';
+
       const ex = Math.round(w * 0.032) + jx;
       const ey = Math.round(h - h * 0.024 - errFont - 8) + jy;
-      ctx.textAlign = 'left';
+
       ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
       ctx.fillText('error', ex + 1, ey + 1);
       ctx.fillStyle = 'rgba(255, 42, 42, 0.92)';
@@ -379,7 +415,7 @@ function updateErrBurnInOsd(nowMs, errState, landscape = isLandscapeHud) {
   const h = osdCanvas.height;
   osdCtx.clearRect(0, 0, w, h);
 
-  renderBurnedHudAndError(osdCtx, w, h, landscape, blinkHudOn, showRedError, nowMs);
+  renderBurnedHudAndError(osdCtx, w, h, landscape, blinkHudOn, showRedError);
 
   if (noSignalBlink) {
     const intensity = errState.staticBurst || 0.8;
@@ -392,7 +428,8 @@ function updateErrBurnInOsd(nowMs, errState, landscape = isLandscapeHud) {
 
     osdCtx.translate(cx, cy);
     if (landscape) {
-      osdCtx.rotate(-Math.PI / 2);
+      // Rotacionado para ficar na horizontal quando o visor é lido em 16:9
+      osdCtx.rotate(Math.PI / 2);
     }
 
     const boxW = landscape ? 310 : 410;
@@ -435,14 +472,17 @@ function resetErrDirector(nowMs = performance.now()) {
 function updateOrientationUI() {
   const ratioLabel = isLandscapeHud ? '16:9' : '9:16';
   const target = RESOLUTIONS[currentResKey];
-  hudResLabel.textContent = `${target.label} ${ratioLabel}`;
+  hudResLabel.textContent = `${target.label} 9:16`;
 
   if (isLandscapeHud) {
-    hudOverlay.classList.add('hud-landscape');
+    hudOverlay.classList.add('hidden');
+    hudLandscape16x9.classList.remove('hidden');
     btnHudOrient.textContent = '16:9';
     btnHudOrient.classList.add('landscape-active');
+    syncLandscapeHudTexts();
   } else {
-    hudOverlay.classList.remove('hud-landscape');
+    hudLandscape16x9.classList.add('hidden');
+    hudOverlay.classList.remove('hidden');
     btnHudOrient.textContent = '9:16';
     btnHudOrient.classList.remove('landscape-active');
   }
@@ -478,6 +518,7 @@ function updateModeUI() {
     resetGhostFrames();
     clearOsdTexture();
   }
+  syncLandscapeHudTexts();
   btnPhoto.textContent = '[◎] PHOTO';
 }
 
@@ -1086,12 +1127,14 @@ function updateFlashUI(supported = true) {
     btnFlash.textContent = facingMode === 'user' ? 'IR: N/A' : 'IR: OFF';
     btnFlash.classList.remove('flash-active');
     hudFlashState.textContent = 'IR:OFF';
+    syncLandscapeHudTexts();
     return;
   }
 
   btnFlash.textContent = torchOn ? 'IR: ON' : 'IR: OFF';
   btnFlash.classList.toggle('flash-active', torchOn);
   hudFlashState.textContent = torchOn ? 'IR:ON' : 'IR:OFF';
+  syncLandscapeHudTexts();
 }
 
 async function startCamera() {
@@ -1268,6 +1311,12 @@ function updateTimecode(nowMs = performance.now()) {
   } else {
     btnRecLabel.textContent = 'REC';
   }
+
+  if (isLandscapeHud) {
+    l16Timecode.textContent = timecodeEl.textContent;
+    l16RecIndicator.textContent = recIndicator.textContent;
+    l16RecIndicator.className = recIndicator.className;
+  }
 }
 
 function playShutterSound() {
@@ -1371,6 +1420,7 @@ function toggleRecording() {
     recIndicator.className = 'status-badge recording';
     btnRec.classList.add('active');
     btnRecLabel.textContent = '00:00';
+    syncLandscapeHudTexts();
   } else {
     mediaRecorder.stop();
     isRecording = false;
@@ -1378,6 +1428,7 @@ function toggleRecording() {
     recIndicator.className = 'status-badge standby';
     btnRec.classList.remove('active');
     btnRecLabel.textContent = 'REC';
+    syncLandscapeHudTexts();
   }
 }
 
@@ -1471,6 +1522,7 @@ grainSlider.addEventListener('input', (e) => {
   params.grain = parseFloat(e.target.value);
   valGrain.textContent = `${Math.round(params.grain * 100)}%`;
   hudGrainVal.textContent = `GRN:${params.grain.toFixed(2)}`;
+  syncLandscapeHudTexts();
   saveSettings();
 });
 
@@ -1478,6 +1530,7 @@ bloomSlider.addEventListener('input', (e) => {
   params.bloom = parseFloat(e.target.value);
   valBloom.textContent = `${Math.round(params.bloom * 100)}%`;
   hudBloomVal.textContent = `BLM:${params.bloom.toFixed(2)}`;
+  syncLandscapeHudTexts();
   saveSettings();
 });
 
@@ -1491,6 +1544,7 @@ fisheyeSlider.addEventListener('input', (e) => {
   params.fisheye = parseFloat(e.target.value);
   valFisheye.textContent = `${Math.round(params.fisheye * 100)}%`;
   hudFisheyeVal.textContent = `LENS:${params.fisheye.toFixed(2)}`;
+  syncLandscapeHudTexts();
   saveSettings();
 });
 
@@ -1498,12 +1552,14 @@ zoomSlider.addEventListener('input', (e) => {
   params.zoom = parseFloat(e.target.value);
   valZoom.textContent = `${params.zoom.toFixed(1)}x`;
   hudZoomVal.textContent = `Z:${params.zoom.toFixed(1)}x`;
+  syncLandscapeHudTexts();
   saveSettings();
 });
 
 const now = new Date();
 const months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 hudDate.textContent = `${String(now.getDate()).padStart(2, '0')} ${months[now.getMonth()]} 2000`;
+syncLandscapeHudTexts();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

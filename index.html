@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.31</title>
+  <title>NIGHTSHOT 2000 // V2.32</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=231" />
+  <link rel="stylesheet" href="style.css?v=232" />
 </head>
 <body>
   <div class="handycam-chassis">
@@ -19,8 +19,8 @@
       <!-- Flash visual de obturador de foto -->
       <div id="shutter-flash" class="shutter-flash"></div>
 
-      <!-- Camada HUD MiniDV / Sony NightShot (adapta-se horizontalmente ao visor no modo 16:9) -->
-      <div class="hud-overlay" id="hud-overlay">
+      <!-- Camada HUD 9:16 (Vertical) -->
+      <div class="hud-overlay hud-portrait" id="hud-overlay">
         <div class="hud-top">
           <div class="hud-left">
             <span id="rec-indicator" class="status-badge standby">STBY</span>
@@ -46,6 +46,25 @@
             <span id="hud-bloom-val">BLM:0.60</span>
           </div>
           <div class="hud-date" id="hud-date">12 DEC 2000</div>
+        </div>
+      </div>
+
+      <!-- Camada HUD 16:9 (Horizontal dentro do visor 9:16) -->
+      <div class="hud-overlay hud-landscape-16x9 hidden" id="hud-landscape-16x9">
+        <div class="l16-top">
+          <div class="l16-top-left">
+            <span id="l16-rec-indicator" class="status-badge standby">STBY</span>
+            <span id="l16-timecode" class="hud-text">00:00:00:00</span>
+          </div>
+          <span class="nightshot-tag" id="l16-ir-tag">NIGHTSHOT [IR]</span>
+          <span class="hud-text" id="l16-res-label">720P 16:9</span>
+        </div>
+
+        <div class="hud-crosshair"></div>
+
+        <div class="l16-bottom">
+          <span id="l16-telemetry">IR:OFF LENS:0.65 Z:1.0x GRN:0.45 BLM:0.60</span>
+          <span id="l16-date">12 DEC 2000</span>
         </div>
       </div>
 
@@ -188,7 +207,7 @@
   <!-- Elemento de vídeo oculto (playsinline obrigatório no iOS Safari) -->
   <video id="camera-feed" playsinline muted autoplay style="display:none;"></video>
 
-  <script src="shaders.js?v=231"></script>
-  <script src="app.js?v=231"></script>
+  <script src="shaders.js?v=232"></script>
+  <script src="app.js?v=232"></script>
 </body>
 </html>

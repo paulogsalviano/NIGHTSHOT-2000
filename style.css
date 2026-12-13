@@ -89,8 +89,8 @@ html, body {
   transition: none;
 }
 
-/* Camada HUD Retrô Sony Handycam: adapta-se ao visor sem sair dele */
-.hud-overlay {
+/* Camada HUD 9:16 (Vertical) */
+.hud-overlay.hud-portrait {
   position: absolute;
   inset: 0;
   padding: 8px 8px;
@@ -104,54 +104,50 @@ html, body {
   z-index: 4;
 }
 
-/* Modo 16:9: layout horizontal adaptado dentro do visor (sem estourar as bordas) */
-.hud-overlay.hud-landscape {
-  padding: 14px 8px;
+.hud-overlay.hud-portrait.hidden {
+  display: none;
 }
 
-.hud-overlay.hud-landscape .hud-top {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: start;
-  gap: 4px;
-  font-size: clamp(7px, 1.85vw, 9.5px);
-}
-
-.hud-overlay.hud-landscape .hud-left {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-}
-
-.hud-overlay.hud-landscape .hud-center {
+/* Camada HUD 16:9 dedicada (rotacionada horizontalmente para leitura deitada dentro do visor) */
+.hud-landscape-16x9 {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 65dvh;
+  max-width: 460px;
+  aspect-ratio: 16 / 9;
+  transform: translate(-50%, -50%) rotate(90deg);
+  padding: 8px 12px;
   display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  padding-top: 1px;
-}
-
-.hud-overlay.hud-landscape .hud-right {
   flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-}
-
-.hud-overlay.hud-landscape .hud-bottom {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
-  font-size: clamp(7px, 1.8vw, 9px);
-}
-
-.hud-overlay.hud-landscape .hud-telemetry {
   justify-content: space-between;
-  gap: 2px;
-  font-size: 0.9em;
+  pointer-events: none;
+  text-shadow: 0 0 6px var(--lcd-glow), 1px 1px 0 #000;
+  font-weight: bold;
+  letter-spacing: 0.3px;
+  z-index: 4;
 }
 
-.hud-overlay.hud-landscape .hud-date {
-  align-self: flex-end;
-  font-size: 0.92em;
+.hud-landscape-16x9.hidden {
+  display: none;
+}
+
+.l16-top, .l16-bottom {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  font-size: clamp(8.5px, 2.2vw, 11.5px);
+  white-space: nowrap;
+  gap: 6px;
+}
+
+.l16-top-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
 }
 
 .hud-top, .hud-bottom {
@@ -183,7 +179,7 @@ html, body {
 
 .nightshot-tag {
   border: 1px solid var(--lcd-green);
-  padding: 1px 3px;
+  padding: 1px 4px;
   font-size: 0.78em;
   background: rgba(0, 30, 5, 0.5);
 }
