@@ -9,6 +9,7 @@ const btnPower = document.getElementById('btn-power');
 const btnFlash = document.getElementById('btn-flash');
 const resSelect = document.getElementById('res-select');
 const btnFlip = document.getElementById('btn-flip');
+const btnMode = document.getElementById('btn-mode');
 const btnPhoto = document.getElementById('btn-photo');
 const btnRec = document.getElementById('btn-rec');
 const btnRecLabel = document.getElementById('btn-rec-label');
@@ -39,6 +40,7 @@ const valZoom = document.getElementById('val-zoom');
 // HUD
 const recIndicator = document.getElementById('rec-indicator');
 const timecodeEl = document.getElementById('timecode');
+const hudIrTag = document.getElementById('hud-ir-tag');
 const hudResLabel = document.getElementById('hud-res-label');
 const hudWakeStatus = document.getElementById('hud-wake-status');
 const hudFlashState = document.getElementById('hud-flash-state');
@@ -60,6 +62,11 @@ let renderLoopRunning = false;
 let wakeLock = null;
 let sharedAudioCtx = null;
 
+// Modos de captura: 'std' | 'step' | 'wiggle'
+const CAPTURE_MODES = ['std', 'step', 'wiggle'];
+let isWiggleCapturing = false;
+let lastStepDrawMs = 0;
+
 // Armazenamento de mídias capturadas na sessão
 const capturedItems = []; // { id, type, filename, blob, url, dateStr, timeStr, sizeStr }
 
@@ -74,7 +81,7 @@ const RESOLUTIONS = {
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v3';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v4';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -83,7 +90,8 @@ const DEFAULT_SETTINGS = {
   glitchAmount: 0.40,
   fisheye: 0.65,
   zoom: 1.0,
-  resKey: '720'
+  resKey: '720',
+  captureMode: 'std'
 };
 
 function loadSavedSettings() {
@@ -98,7 +106,8 @@ function loadSavedSettings() {
       glitchAmount: typeof parsed.glitchAmount === 'number' ? parsed.glitchAmount : DEFAULT_SETTINGS.glitchAmount,
       fisheye: typeof parsed.fisheye === 'number' ? parsed.fisheye : DEFAULT_SETTINGS.fisheye,
       zoom: typeof parsed.zoom === 'number' ? Math.min(8.0, Math.max(1.0, parsed.zoom)) : DEFAULT_SETTINGS.zoom,
-      resKey: parsed.resKey && RESOLUTIONS[parsed.resKey] ? parsed.resKey : DEFAULT_SETTINGS.resKey
+      resKey: parsed.resKey && RESOLUTIONS[parsed.resKey] ? parsed.resKey : DEFAULT_SETTINGS.resKey,
+      captureMode: CAPTURE_MODES.includes(parsed.captureMode) ? parsed.captureMode : DEFAULT_SETTINGS.captureMode
     };
   } catch (e) {
     return { ...DEFAULT_SETTINGS };
@@ -114,13 +123,15 @@ function saveSettings() {
       glitchAmount: params.glitchAmount,
       fisheye: params.fisheye,
       zoom: params.zoom,
-      resKey: currentResKey
+      resKey: currentResKey,
+      captureMode: currentMode
     }));
   } catch (e) {}
 }
 
 const savedSettings = loadSavedSettings();
 let currentResKey = savedSettings.resKey;
+let currentMode = savedSettings.captureMode;
 
 const params = {
   nightLevel: savedSettings.nightLevel,
@@ -131,6 +142,25 @@ const params = {
   zoom: savedSettings.zoom,
   mirror: 0.0
 };
+
+function updateModeUI() {
+  btnMode.classList.remove('mode-step', 'mode-wiggle');
+  if (currentMode === 'step') {
+    btnMode.textContent = 'MODE: STEP';
+    btnMode.classList.add('mode-step');
+    hudIrTag.textContent = 'STEP-PRINT [12F]';
+    btnPhoto.textContent = '[◎] PHOTO';
+  } else if (currentMode === 'wiggle') {
+    btnMode.textContent = 'MODE: 3D';
+    btnMode.classList.add('mode-wiggle');
+    hudIrTag.textContent = 'WIGGLE 3D [NISHIKA]';
+    btnPhoto.textContent = isWiggleCapturing ? '[3D] CAP...' : '[3D] WIGGLE';
+  } else {
+    btnMode.textContent = 'MODE: STD';
+    hudIrTag.textContent = 'NIGHTSHOT [IR]';
+    btnPhoto.textContent = '[◎] PHOTO';
+  }
+}
 
 function syncControlsFromParams() {
   nightSlider.value = params.nightLevel;
@@ -152,6 +182,7 @@ function syncControlsFromParams() {
   hudZoomVal.textContent = `Z:${params.zoom.toFixed(1)}x`;
   hudGrainVal.textContent = `GRN:${params.grain.toFixed(2)}`;
   hudBloomVal.textContent = `BLM:${params.bloom.toFixed(2)}`;
+  updateModeUI();
 }
 
 syncControlsFromParams();
@@ -549,9 +580,8 @@ async function startCamera() {
   updateFlashUI(true);
 }
 
-function drawFrame() {
+function drawFrame(nowMs = performance.now()) {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
-    const nowMs = performance.now();
     const activeGlitch = updateGlitchState(nowMs);
 
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -574,17 +604,27 @@ function drawFrame() {
   }
 }
 
-function render() {
+function render(nowMs = performance.now()) {
   if (currentStream && video.paused && !video.ended) {
     video.play().catch(() => {});
   }
-  drawFrame();
-  updateTimecode();
+
+  if (currentMode === 'step') {
+    const stepIntervalMs = 1000 / 12; // ~83.33 ms (12 FPS)
+    if (nowMs - lastStepDrawMs >= stepIntervalMs) {
+      lastStepDrawMs = nowMs;
+      drawFrame(nowMs);
+    }
+  } else {
+    drawFrame(nowMs);
+  }
+
+  updateTimecode(nowMs);
   requestAnimationFrame(render);
 }
 
-function updateTimecode() {
-  const elapsed = isRecording ? (performance.now() - recStartTime) : 0;
+function updateTimecode(nowMs = performance.now()) {
+  const elapsed = isRecording ? (nowMs - recStartTime) : 0;
   const totalSeconds = Math.floor(elapsed / 1000);
   const hrs = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
   const mins = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
@@ -600,7 +640,7 @@ function updateTimecode() {
   }
 }
 
-function playShutterSound() {
+function playShutterSound(freqStart = 950, freqEnd = 180) {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -613,8 +653,8 @@ function playShutterSound() {
     const osc = sharedAudioCtx.createOscillator();
     const gain = sharedAudioCtx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(950, sharedAudioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(180, sharedAudioCtx.currentTime + 0.06);
+    osc.frequency.setValueAtTime(freqStart, sharedAudioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(freqEnd, sharedAudioCtx.currentTime + 0.06);
     gain.gain.setValueAtTime(0.16, sharedAudioCtx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, sharedAudioCtx.currentTime + 0.07);
     osc.connect(gain);
@@ -624,17 +664,20 @@ function playShutterSound() {
   } catch (e) {}
 }
 
+function triggerFlashPulse(durationMs = 110) {
+  shutterFlash.classList.add('active');
+  setTimeout(() => shutterFlash.classList.remove('active'), durationMs);
+}
+
 // ==========================================
-// 8. CAPTURA DE FOTO E VÍDEO
+// 8. CAPTURA DE FOTO, WIGGLE 3D E VÍDEO
 // ==========================================
 function capturePhoto() {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
 
-  drawFrame();
+  drawFrame(performance.now());
   playShutterSound();
-
-  shutterFlash.classList.add('active');
-  setTimeout(() => shutterFlash.classList.remove('active'), 140);
+  triggerFlashPulse(140);
 
   const target = RESOLUTIONS[currentResKey];
 
@@ -646,13 +689,135 @@ function capturePhoto() {
   }, 'image/jpeg', 0.94);
 }
 
+function waitMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function captureWiggle3D() {
+  if (isWiggleCapturing || isRecording || video.readyState < video.HAVE_CURRENT_DATA) return;
+  isWiggleCapturing = true;
+  updateModeUI();
+
+  const target = RESOLUTIONS[currentResKey];
+  const frameCount = 4;
+  const intervalMs = 200;
+  const capturedCanvases = [];
+
+  try {
+    for (let i = 0; i < frameCount; i++) {
+      drawFrame(performance.now());
+      playShutterSound(780 + i * 95, 240);
+      triggerFlashPulse(75);
+
+      const snap = document.createElement('canvas');
+      snap.width = canvas.width;
+      snap.height = canvas.height;
+      const sCtx = snap.getContext('2d');
+      sCtx.drawImage(canvas, 0, 0);
+      capturedCanvases.push(snap);
+
+      if (i < frameCount - 1) {
+        await waitMs(intervalMs);
+      }
+    }
+
+    // Sequência vai-e-vem (Nishika / Nimslo wigglegram) repetida 3 vezes
+    const baseLoop = [0, 1, 2, 3, 2, 1];
+    const sequence = [];
+    for (let cycle = 0; cycle < 3; cycle++) {
+      for (let k = 0; k < baseLoop.length; k++) {
+        sequence.push(baseLoop[k]);
+      }
+    }
+
+    const mimeTypes = [
+      'video/mp4;codecs=avc1,mp4a.40.2',
+      'video/mp4',
+      'video/webm;codecs=vp9',
+      'video/webm'
+    ];
+    const selectedMime = mimeTypes.find(type => MediaRecorder.isTypeSupported(type)) || '';
+    const stream = canvas.captureStream(18);
+    const chunks = [];
+
+    const recorder = new MediaRecorder(stream, selectedMime ? {
+      mimeType: selectedMime,
+      videoBitsPerSecond: target.bitrate
+    } : {});
+
+    const glCtx = canvas.getContext('2d') || null;
+    const stopPromise = new Promise((resolve) => {
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        stream.getVideoTracks().forEach(t => t.stop());
+        resolve();
+      };
+    });
+
+    recorder.start();
+
+    // Reproduz cada frame da sequência enviando ao stream
+    const temp2d = document.createElement('canvas');
+    temp2d.width = canvas.width;
+    temp2d.height = canvas.height;
+    const ctx2d = temp2d.getContext('2d');
+
+    for (let idx = 0; idx < sequence.length; idx++) {
+      const frameIdx = sequence[idx];
+      ctx2d.clearRect(0, 0, temp2d.width, temp2d.height);
+      ctx2d.drawImage(capturedCanvases[frameIdx], 0, 0);
+
+      // Re-injeta no WebGL canvas via textura temporária para manter o stream unificado
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, temp2d);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(uResolution, canvas.width, canvas.height);
+      gl.uniform2f(uVideoRes, temp2d.width, temp2d.height);
+      gl.uniform1f(uFisheye, 0.0);
+      gl.uniform1f(uZoom, 1.0);
+      gl.uniform1f(uGrain, 0.0);
+      gl.uniform1f(uNightLevel, 0.0);
+      gl.uniform1f(uBloom, 0.0);
+      gl.uniform1f(uGlitchActive, 0.0);
+      gl.uniform1f(uMirror, 0.0);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+      await waitMs(75);
+    }
+
+    recorder.stop();
+    await stopPromise;
+
+    const ext = selectedMime.includes('mp4') ? 'mp4' : 'webm';
+    const blob = new Blob(chunks, { type: selectedMime || 'video/mp4' });
+    const filename = `NIGHTSHOT_2000_WIGGLE3D_${target.label}_${Date.now()}.${ext}`;
+    addCapturedMedia('video', blob, filename);
+  } finally {
+    isWiggleCapturing = false;
+    updateModeUI();
+    await ensureVideoPlaying();
+  }
+}
+
+function handlePhotoAction() {
+  if (currentMode === 'wiggle') {
+    captureWiggle3D();
+  } else {
+    capturePhoto();
+  }
+}
+
 function toggleRecording() {
   if (!isRecording) {
     recordedChunks = [];
     resSelect.disabled = true;
+    btnMode.disabled = true;
 
     const target = RESOLUTIONS[currentResKey];
-    const canvasStream = canvas.captureStream(30);
+    const fps = currentMode === 'step' ? 12 : 30;
+    const canvasStream = canvas.captureStream(fps);
 
     const audioTracks = currentStream ? currentStream.getAudioTracks() : [];
     let clonedAudioTrack = null;
@@ -687,6 +852,7 @@ function toggleRecording() {
       const filename = `NIGHTSHOT_2000_VIDEO_${target.label}_${Date.now()}.${ext}`;
       addCapturedMedia('video', blob, filename);
       resSelect.disabled = false;
+      btnMode.disabled = false;
 
       await ensureVideoPlaying();
     };
@@ -717,7 +883,7 @@ btnPower.addEventListener('click', async () => {
   startOverlay.style.display = 'none';
   if (!renderLoopRunning) {
     renderLoopRunning = true;
-    render();
+    render(performance.now());
   }
 });
 
@@ -746,7 +912,15 @@ btnFlip.addEventListener('click', async () => {
   await startCamera();
 });
 
-btnPhoto.addEventListener('click', capturePhoto);
+btnMode.addEventListener('click', () => {
+  if (isRecording || isWiggleCapturing) return;
+  const idx = CAPTURE_MODES.indexOf(currentMode);
+  currentMode = CAPTURE_MODES[(idx + 1) % CAPTURE_MODES.length];
+  saveSettings();
+  updateModeUI();
+});
+
+btnPhoto.addEventListener('click', handlePhotoAction);
 btnRec.addEventListener('click', toggleRecording);
 btnSaveOpen.addEventListener('click', openMediaModal);
 btnCloseModal.addEventListener('click', closeMediaModal);

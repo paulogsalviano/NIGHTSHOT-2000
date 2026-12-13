@@ -268,8 +268,8 @@ input[type="range"]::-moz-range-thumb {
 
 .switches-rack {
   display: grid;
-  grid-template-columns: 1fr 1.35fr 0.85fr;
-  gap: 6px;
+  grid-template-columns: 1fr 1.25fr 0.82fr 0.98fr;
+  gap: 4px;
 }
 
 .buttons-rack {
@@ -282,13 +282,14 @@ input[type="range"]::-moz-range-thumb {
   background: #1f241f;
   color: var(--lcd-green);
   border: 1px solid #3c473c;
-  padding: 6px 6px;
-  font-size: 11px;
+  padding: 6px 4px;
+  font-size: 10px;
   font-weight: bold;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+  white-space: nowrap;
 }
 
 .select-wrapper {
@@ -311,6 +312,17 @@ input[type="range"]::-moz-range-thumb {
   background: #163d1e;
   border-color: var(--lcd-green);
   box-shadow: 0 0 8px rgba(77, 255, 115, 0.35);
+}
+
+.mode-btn.mode-step {
+  background: #172b1c;
+  border-color: #6aff8c;
+}
+
+.mode-btn.mode-wiggle {
+  background: #122d26;
+  border-color: #55ffd6;
+  color: #88ffe4;
 }
 
 .photo-btn {

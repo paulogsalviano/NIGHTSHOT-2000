@@ -99,38 +99,48 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
     // =========================================================
-    // 1. GLITCH ALEATÓRIO INTERMITENTE (sem esticar bordas)
+    // 1. GLITCH DE TIRINHAS DO PRÓPRIO QUADRO (pós-fisheye)
     // =========================================================
     float glitchShiftX = 0.0;
     float glitchRollY = 0.0;
     float glitchBurstBand = 0.0;
+    float frameFlicker = 1.0;
 
     if (u_glitchActive > 0.001) {
-      float tStep = floor(u_time * 24.0);
-      float bandIndex = floor(finalUV.y * 18.0);
+      float tStep = floor(u_time * 22.0);
+      float bandIndex = floor(finalUV.y * 28.0);
       float bandRand = hash(vec2(bandIndex, tStep + u_glitchSeed));
-      float fineBand = hash(vec2(floor(finalUV.y * 72.0), tStep * 1.7 + u_glitchSeed));
+      float fineBand = hash(vec2(floor(finalUV.y * 76.0), tStep * 1.7 + u_glitchSeed));
 
-      if (bandRand > 0.74) {
-        glitchShiftX += (bandRand - 0.87) * 0.07 * u_glitchActive;
+      // Tirinhas horizontais que puxam pedaços deslocados da própria imagem
+      if (bandRand > 0.68) {
+        glitchShiftX += (bandRand - 0.84) * 0.22 * u_glitchActive;
         glitchBurstBand = 1.0;
       }
-      if (fineBand > 0.88) {
-        glitchShiftX -= (fineBand - 0.88) * 0.09 * u_glitchActive;
-        glitchBurstBand = max(glitchBurstBand, 0.75);
+      if (fineBand > 0.84) {
+        glitchShiftX -= (fineBand - 0.92) * 0.26 * u_glitchActive;
+        glitchBurstBand = max(glitchBurstBand, 0.8);
       }
 
       float vJitter = hash1(tStep + u_glitchSeed * 13.0);
-      if (vJitter > 0.68) {
-        glitchRollY = (vJitter - 0.84) * 0.012 * u_glitchActive;
+      if (vJitter > 0.62) {
+        glitchRollY = (vJitter - 0.81) * 0.022 * u_glitchActive;
       }
+
+      // Micro-flicker de exposição no quadro durante a rajada
+      float fSeed = hash1(tStep * 2.3 + u_glitchSeed * 7.0);
+      frameFlicker = mix(1.0, 0.78 + fSeed * 0.42, clamp(u_glitchActive * 0.65, 0.0, 0.65));
     }
 
-    vec2 shiftedUV = vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY);
+    vec2 shiftedUV = clamp(
+      vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY),
+      0.002,
+      0.998
+    );
     vec2 sampleUV = getAspectCorrectedUV(shiftedUV);
     vec2 clampedUV = clamp(sampleUV, 0.003, 0.997);
 
-    vec3 baseSample = texture2D(u_image, clampedUV).rgb;
+    vec3 baseSample = texture2D(u_image, clampedUV).rgb * frameFlicker;
 
     // =========================================================
     // 2. CCD BLOOM ANALÓGICO (Estouro de luzes e halo analógico visível)
@@ -179,11 +189,11 @@ const FRAGMENT_SHADER_SOURCE = `
     vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
     nightshotColor = mix(nightshotColor, blownHighlight, bloomCore * 0.82);
 
-    // Ruído branco de fita nas faixas do glitch
+    // Leve estalo de borda nas tirinhas puxadas do próprio vídeo
     if (glitchBurstBand > 0.01) {
-      float tapeSnow = hash(vec2(floor(v_texCoord.x * 260.0), floor(v_texCoord.y * 480.0) + floor(u_time * 60.0)));
-      float snowMask = step(0.62, tapeSnow) * glitchBurstBand * u_glitchActive;
-      nightshotColor = mix(nightshotColor, vec3(0.85, 1.0, 0.88), snowMask * 0.75);
+      float edgeStreak = hash(vec2(floor(v_texCoord.x * 180.0), floor(v_texCoord.y * 28.0) + floor(u_time * 30.0)));
+      float streakMask = step(0.84, edgeStreak) * glitchBurstBand * u_glitchActive;
+      nightshotColor = mix(nightshotColor, vec3(0.75, 1.0, 0.80), streakMask * 0.45);
     }
 
     vec2 grainGrid = floor(v_texCoord * vec2(360.0, 640.0));
