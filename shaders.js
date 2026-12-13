@@ -12,9 +12,9 @@ const FRAGMENT_SHADER_SOURCE = `
   precision highp float;
 
   uniform sampler2D u_image;
-  uniform sampler2D u_ghost1;      // Frame anterior recente (filme queimado / step ghost)
-  uniform sampler2D u_ghost2;      // Frame anterior mais antigo (filme queimado / step ghost)
-  uniform sampler2D u_osdTex;      // Camada OSD queimada no vídeo (ex: "LOW SIGNAL")
+  uniform sampler2D u_ghost1;      // Frame anterior recente (filme queimado / step ghost / ping-pong loop)
+  uniform sampler2D u_ghost2;      // Frame anterior mais antigo (filme queimado / step ghost / ping-pong loop)
+  uniform sampler2D u_osdTex;      // Camada OSD queimada no vídeo (ex: "LOW SIGNAL" / "NO SIGNAL")
   uniform float u_ghostMix1;     // Peso do frame fantasma 1 (0.0 a 1.0)
   uniform float u_ghostMix2;     // Peso do frame fantasma 2 (0.0 a 1.0)
   uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280)
@@ -28,7 +28,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_glitchActive;  // 0.0 a 1.0 (rajada intermitente de glitch de fita MiniDV)
   uniform float u_glitchSeed;    // Semente aleatória da rajada atual
   uniform float u_staticBurst;   // 0.0 a 1.0 (rajada de Drop-Out / Static Bursts no modo ERR)
-  uniform float u_jitterAmount;  // 0.0 a 1.0 (handheld jitter / engasgo mecânico no modo ERR)
+  uniform float u_jitterAmount;  // 0.0 a 1.0 (jitter + bad tracking + CRT scanlines no modo ERR)
   uniform float u_thermalMode;   // 1.0 = Visão Térmica Roxo / Rosa / Vermelho, 0.0 = NightShot
   uniform float u_mirror;        // 1.0 = câmera frontal, 0.0 = traseira
 
@@ -127,12 +127,13 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
     // =========================================================
-    // 1. GLITCH DE TIRINHAS DO PRÓPRIO QUADRO + HANDHELD JITTER
+    // 1. GLITCH DE TIRINHAS + BAD TRACKING + CRT SCANLINES
     // =========================================================
     float glitchShiftX = 0.0;
     float glitchRollY = 0.0;
     float glitchBurstBand = 0.0;
     float frameFlicker = 1.0;
+    float trackingNoiseBand = 0.0;
 
     if (u_glitchActive > 0.001) {
       float tStep = floor(u_time * 22.0);
@@ -158,25 +159,41 @@ const FRAGMENT_SHADER_SOURCE = `
       frameFlicker = mix(1.0, 0.78 + fSeed * 0.42, clamp(u_glitchActive * 0.65, 0.0, 0.65));
     }
 
-    // Handheld Jitter mecânico natural (vibração orgânica de estabilizador falhando)
+    // Jitter com looping de frames + problema de imagem + bad tracking + CRT scanlines
     if (u_jitterAmount > 0.001) {
+      float trackBarPos = fract(u_time * 0.42 + sin(u_time * 2.7) * 0.14);
+      float distToBar = abs(finalUV.y - trackBarPos);
+      float trackBand = exp(-pow(distToBar / 0.085, 2.0));
+
+      float secondBarPos = fract(trackBarPos + 0.47 + cos(u_time * 3.9) * 0.06);
+      float secondBand = exp(-pow(abs(finalUV.y - secondBarPos) / 0.042, 2.0)) * 0.65;
+
+      float combinedTrack = clamp(trackBand + secondBand, 0.0, 1.35);
+      trackingNoiseBand = combinedTrack * u_jitterAmount;
+
       float jx = (
-        sin(u_time * 29.0) * 0.45 +
-        sin(u_time * 67.0 + 1.3) * 0.35 +
-        (hash1(floor(u_time * 36.0)) - 0.5) * 0.6
-      ) * 0.016 * u_jitterAmount;
+        sin(u_time * 37.0) * 0.45 +
+        cos(u_time * 63.0 + 1.1) * 0.35 +
+        (hash1(floor(u_time * 40.0)) - 0.5) * 0.75
+      ) * 0.018 * u_jitterAmount;
+
+      float trackTearX = (
+        sin(finalUV.y * 55.0 + u_time * 28.0) * 0.045 +
+        (hash(vec2(floor(finalUV.y * 90.0), floor(u_time * 35.0))) - 0.5) * 0.16
+      ) * combinedTrack * u_jitterAmount;
 
       float jy = (
-        cos(u_time * 33.0 + 0.7) * 0.50 +
-        sin(u_time * 74.0) * 0.30 +
-        (hash1(floor(u_time * 36.0) + 19.0) - 0.5) * 0.6
-      ) * 0.022 * u_jitterAmount;
+        sin(u_time * 21.0) * 0.018 +
+        (hash1(floor(u_time * 26.0) + 11.0) - 0.5) * 0.024
+      ) * u_jitterAmount;
 
-      glitchShiftX += jx;
+      glitchShiftX += jx + trackTearX;
       glitchRollY += jy;
+      glitchBurstBand = max(glitchBurstBand, clamp(combinedTrack * 0.85 * u_jitterAmount, 0.0, 1.0));
+      frameFlicker *= mix(1.0, 0.84 + 0.28 * sin(u_time * 48.0), clamp(u_jitterAmount * 0.7, 0.0, 0.7));
     }
 
-    // Drop-out horizontal tear extra quando u_staticBurst está ativo (MODE: ERR)
+    // Drop-out horizontal tear extra quando u_staticBurst está ativo (NO SIGNAL)
     if (u_staticBurst > 0.001) {
       float sStep = floor(u_time * 34.0);
       float tearBand = hash(vec2(floor(finalUV.y * 19.0), sStep + 3.1));
@@ -198,11 +215,11 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 sampleUV = getAspectCorrectedUV(shiftedUV);
     vec2 clampedUV = clamp(sampleUV, 0.003, 0.997);
 
-    // Aberração cromática aplicada SOMENTE nas listras ativas do glitch
+    // Aberração cromática nas listras de glitch / bad tracking
     vec3 baseSample;
-    if (glitchBurstBand > 0.01 && (u_glitchActive > 0.001 || u_staticBurst > 0.001)) {
-      float effectiveBurst = max(u_glitchActive, u_staticBurst);
-      float caSpread = (0.005 + 0.014 * effectiveBurst) * glitchBurstBand;
+    if (glitchBurstBand > 0.01 && (u_glitchActive > 0.001 || u_staticBurst > 0.001 || u_jitterAmount > 0.001)) {
+      float effectiveBurst = max(max(u_glitchActive, u_staticBurst), u_jitterAmount);
+      float caSpread = (0.006 + 0.016 * effectiveBurst) * glitchBurstBand;
       vec2 caDir = vec2(caSpread, caSpread * 0.25);
       float rCh = texture2D(u_image, clamp(sampleUV + caDir, 0.003, 0.997)).r;
       float gCh = texture2D(u_image, clampedUV).g;
@@ -212,14 +229,22 @@ const FRAGMENT_SHADER_SOURCE = `
       baseSample = texture2D(u_image, clampedUV).rgb * frameFlicker;
     }
 
-    // Quadros fantasmas de frames anteriores (estilo filme queimado no modo STEP)
+    // Quadros fantasmas: no modo STEP (filme queimado) ou no LOOP ping-pong do JITTER
     if (u_ghostMix1 > 0.001) {
       vec3 g1 = texture2D(u_ghost1, v_texCoord).rgb;
-      baseSample = max(baseSample * 0.92, g1 * u_ghostMix1) + g1 * (u_ghostMix1 * 0.35);
+      if (u_jitterAmount > 0.001) {
+        baseSample = mix(baseSample, g1, clamp(u_ghostMix1, 0.0, 0.95));
+      } else {
+        baseSample = max(baseSample * 0.92, g1 * u_ghostMix1) + g1 * (u_ghostMix1 * 0.35);
+      }
     }
     if (u_ghostMix2 > 0.001) {
       vec3 g2 = texture2D(u_ghost2, v_texCoord).rgb;
-      baseSample = max(baseSample, g2 * u_ghostMix2) + g2 * (u_ghostMix2 * 0.25);
+      if (u_jitterAmount > 0.001) {
+        baseSample = mix(baseSample, g2, clamp(u_ghostMix2, 0.0, 0.85));
+      } else {
+        baseSample = max(baseSample, g2 * u_ghostMix2) + g2 * (u_ghostMix2 * 0.25);
+      }
     }
 
     // =========================================================
@@ -282,8 +307,16 @@ const FRAGMENT_SHADER_SOURCE = `
       outputColor = mix(outputColor, blownHighlight, bloomCore * 0.82);
     }
 
+    // Faixa de chiado/estática do Bad Tracking durante o Jitter
+    if (trackingNoiseBand > 0.01) {
+      float tCell = hash(vec2(floor(v_texCoord.x * 210.0), floor(v_texCoord.y * 380.0) + floor(u_time * 52.0)));
+      float trackSnow = clamp(trackingNoiseBand * 0.72, 0.0, 0.88);
+      vec3 trackTint = u_thermalMode > 0.5 ? vec3(1.0, 0.45, 0.85) : vec3(0.72, 1.0, 0.78);
+      outputColor = mix(outputColor, mix(vec3(tCell), trackTint, 0.30), trackSnow * step(0.28, hash(vec2(floor(v_texCoord.y * 120.0), floor(u_time * 40.0)))));
+    }
+
     // =========================================================
-    // 3. DROP-OUT / STATIC BURSTS (MODE: ERR)
+    // 3. DROP-OUT / STATIC BURSTS (NO SIGNAL)
     // =========================================================
     if (u_staticBurst > 0.001) {
       float stTime = floor(u_time * 48.0);
@@ -309,7 +342,7 @@ const FRAGMENT_SHADER_SOURCE = `
     // Leve estalo de borda nas tirinhas puxadas do próprio vídeo
     if (glitchBurstBand > 0.01) {
       float edgeStreak = hash(vec2(floor(v_texCoord.x * 180.0), floor(v_texCoord.y * 28.0) + floor(u_time * 30.0)));
-      float streakMask = step(0.84, edgeStreak) * glitchBurstBand * max(u_glitchActive, u_staticBurst);
+      float streakMask = step(0.84, edgeStreak) * glitchBurstBand * max(max(u_glitchActive, u_staticBurst), u_jitterAmount);
       vec3 streakTint = u_thermalMode > 0.5 ? vec3(1.0, 0.55, 0.88) : vec3(0.75, 1.0, 0.80);
       outputColor = mix(outputColor, streakTint, streakMask * 0.45);
     }
@@ -323,7 +356,10 @@ const FRAGMENT_SHADER_SOURCE = `
       outputColor += vec3(grainNoise * 0.35, grainNoise, grainNoise * 0.4) * grainStrength;
     }
 
-    float scanline = sin(v_texCoord.y * 640.0 * 3.14159) * (0.015 + u_grain * 0.02);
+    // CRT Scanlines (mais marcadas durante o Jitter, sutis no restante)
+    float crtBoost = u_jitterAmount * 0.14;
+    float scanlineWave = 0.5 + 0.5 * sin(v_texCoord.y * 320.0 * 3.14159 + u_jitterAmount * u_time * 18.0);
+    float scanline = (1.0 - scanlineWave) * (0.015 + u_grain * 0.02 + crtBoost);
     outputColor -= scanline;
 
     // Vinheta suave + reflexo curvo sutil do vidro da lente
@@ -346,7 +382,7 @@ const FRAGMENT_SHADER_SOURCE = `
     }
 
     // =========================================================
-    // 4. MENSAGEM OSD QUEIMADA NO VÍDEO ("LOW SIGNAL")
+    // 4. MENSAGEM OSD QUEIMADA NO VÍDEO ("NO SIGNAL")
     // =========================================================
     vec4 osdSample = texture2D(u_osdTex, v_texCoord);
     if (osdSample.a > 0.01) {

@@ -119,18 +119,20 @@ let activePreviewId = null;
 // Modos de captura:
 // 'std'  -> Standard 30 FPS NightShot
 // 'step' -> Step-Printing 12 FPS + Quadros Fantasmas
-// 'err'  -> Falhas naturais espaçadas (Drop-Out / Static Bursts + LOW SIGNAL, Handheld Jitter, Frame Hold)
+// 'err'  -> Jitter com looping ping-pong de frames + bad tracking + CRT scanlines; e NO SIGNAL com queda brusca de frames
 // 'trm'  -> Visão Térmica Roxo / Rosa / Vermelho
 const CAPTURE_MODES = ['std', 'step', 'err', 'trm'];
 let lastStepDrawMs = 0;
+let lastErrFrameDropMs = 0;
 
-// Buffer de quadros fantasmas para o modo STEP (filme queimado)
+// Buffer de quadros fantasmas para STEP e LOOP ping-pong do JITTER
 const ghostSnapCanvas = document.createElement('canvas');
 const ghostSnapCtx = ghostSnapCanvas.getContext('2d', { willReadFrequently: true });
 let hasGhost1 = false;
 let hasGhost2 = false;
+let lastLoopSnapMs = 0;
 
-// Canvas OSD para queimar "LOW SIGNAL" direto no vídeo/foto quando o static burst ficar intenso
+// Canvas OSD para queimar "NO SIGNAL" direto no vídeo/foto quando acontecer no signal
 const osdCanvas = document.createElement('canvas');
 osdCanvas.width = 720;
 osdCanvas.height = 1280;
@@ -151,7 +153,7 @@ const RESOLUTIONS = {
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v7';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v8';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -217,6 +219,7 @@ const params = {
 function resetGhostFrames() {
   hasGhost1 = false;
   hasGhost2 = false;
+  lastLoopSnapMs = 0;
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, ghostTex1);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]));
@@ -236,34 +239,34 @@ function clearOsdTexture() {
   gl.activeTexture(gl.TEXTURE0);
 }
 
-function drawLowSignalOsd(intensity, nowMs) {
+function drawNoSignalOsd(intensity, nowMs) {
   const blinkPhase = Math.floor(nowMs / 120) % 2 === 0;
-  const jitterX = (Math.random() - 0.5) * 12 * intensity;
-  const jitterY = (Math.random() - 0.5) * 6 * intensity;
+  const jitterX = (Math.random() - 0.5) * 14 * intensity;
+  const jitterY = (Math.random() - 0.5) * 8 * intensity;
 
   osdCtx.clearRect(0, 0, osdCanvas.width, osdCanvas.height);
 
-  if (blinkPhase || intensity > 0.78) {
+  if (blinkPhase || intensity > 0.75) {
     const cx = osdCanvas.width * 0.5 + jitterX;
     const cy = osdCanvas.height * 0.5 + jitterY;
 
     osdCtx.save();
-    osdCtx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-    osdCtx.fillRect(cx - 210, cy - 38, 420, 76);
+    osdCtx.fillStyle = 'rgba(0, 0, 0, 0.76)';
+    osdCtx.fillRect(cx - 205, cy - 38, 410, 76);
 
-    osdCtx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    osdCtx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
     osdCtx.lineWidth = 3;
-    osdCtx.strokeRect(cx - 210, cy - 38, 420, 76);
+    osdCtx.strokeRect(cx - 205, cy - 38, 410, 76);
 
     osdCtx.font = 'bold 42px "Courier New", Courier, monospace';
     osdCtx.textAlign = 'center';
     osdCtx.textBaseline = 'middle';
 
     osdCtx.fillStyle = '#000000';
-    osdCtx.fillText('LOW SIGNAL', cx + 3, cy + 3);
+    osdCtx.fillText('NO SIGNAL', cx + 3, cy + 3);
 
     osdCtx.fillStyle = '#ffffff';
-    osdCtx.fillText('LOW SIGNAL', cx, cy);
+    osdCtx.fillText('NO SIGNAL', cx, cy);
     osdCtx.restore();
   }
 
@@ -277,9 +280,11 @@ function drawLowSignalOsd(intensity, nowMs) {
 function resetErrDirector(nowMs = performance.now()) {
   errDirector.activeEffect = null;
   errDirector.effectEndTime = 0;
+  errDirector.effectStartTime = 0;
   errDirector.intensity = 0.0;
   errDirector.nextEventTime = nowMs + 2200 + Math.random() * 2600;
   errDirector.lastType = null;
+  lastErrFrameDropMs = 0;
   clearOsdTexture();
 }
 
@@ -373,6 +378,7 @@ function updateGlitchState(nowMs) {
 
 const errDirector = {
   activeEffect: null,
+  effectStartTime: 0,
   effectEndTime: 0,
   nextEventTime: performance.now() + 2500,
   intensity: 0.0,
@@ -386,7 +392,7 @@ function updateErrDirector(nowMs) {
       errDirector.intensity = 0.0;
       clearOsdTexture();
     }
-    return { staticBurst: 0.0, jitter: 0.0, frameHold: false };
+    return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
   }
 
   if (errDirector.activeEffect !== null) {
@@ -394,71 +400,54 @@ function updateErrDirector(nowMs) {
       errDirector.activeEffect = null;
       errDirector.intensity = 0.0;
       clearOsdTexture();
-      errDirector.nextEventTime = nowMs + 3200 + Math.random() * 4600;
-      return { staticBurst: 0.0, jitter: 0.0, frameHold: false };
+      errDirector.nextEventTime = nowMs + 3200 + Math.random() * 4400;
+      return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
     }
 
-    if (errDirector.activeEffect === 'static') {
+    if (errDirector.activeEffect === 'nosignal') {
       const pulse = Math.min(
         1.0,
-        Math.max(0.24, errDirector.intensity + (Math.random() - 0.5) * 0.18)
+        Math.max(0.55, errDirector.intensity + (Math.random() - 0.5) * 0.22)
       );
-      if (pulse >= 0.62) {
-        drawLowSignalOsd(pulse, nowMs);
-      } else {
-        clearOsdTexture();
-      }
-      return { staticBurst: pulse, jitter: 0.0, frameHold: false };
+      drawNoSignalOsd(pulse, nowMs);
+      return { staticBurst: pulse, jitter: 0.0, loopPhase: 0.0, frameDropActive: true };
     }
 
     if (errDirector.activeEffect === 'jitter') {
       clearOsdTexture();
-      return { staticBurst: 0.0, jitter: errDirector.intensity, frameHold: false };
-    }
-
-    if (errDirector.activeEffect === 'hold') {
-      clearOsdTexture();
-      return { staticBurst: 0.0, jitter: 0.0, frameHold: true };
+      const elapsedInJitter = Math.max(0, (nowMs - errDirector.effectStartTime) * 0.001);
+      // Oscilação ping-pong de ida e volta entre os frames capturados no loop
+      const loopPhase = 0.5 + 0.5 * Math.sin(elapsedInJitter * 14.0);
+      return { staticBurst: 0.0, jitter: errDirector.intensity, loopPhase, frameDropActive: false };
     }
   }
 
   if (nowMs >= errDirector.nextEventTime) {
-    const candidates = ['static', 'jitter', 'hold'].filter(t => t !== errDirector.lastType);
+    const candidates = ['nosignal', 'jitter'].filter(t => t !== errDirector.lastType);
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
     errDirector.activeEffect = chosen;
     errDirector.lastType = chosen;
+    errDirector.effectStartTime = nowMs;
 
-    if (chosen === 'static') {
-      const heavyRoll = Math.random();
-      errDirector.intensity = heavyRoll < 0.50
-        ? (0.30 + Math.random() * 0.26)
-        : (0.64 + Math.random() * 0.36);
-      const duration = 260 + Math.random() * (360 + errDirector.intensity * 420);
+    if (chosen === 'nosignal') {
+      errDirector.intensity = 0.72 + Math.random() * 0.28;
+      const duration = 360 + Math.random() * 460;
       errDirector.effectEndTime = nowMs + duration;
-
-      if (errDirector.intensity >= 0.62) {
-        drawLowSignalOsd(errDirector.intensity, nowMs);
-      }
-      return { staticBurst: errDirector.intensity, jitter: 0.0, frameHold: false };
+      drawNoSignalOsd(errDirector.intensity, nowMs);
+      return { staticBurst: errDirector.intensity, jitter: 0.0, loopPhase: 0.0, frameDropActive: true };
     }
 
     if (chosen === 'jitter') {
-      errDirector.intensity = 0.45 + Math.random() * 0.55;
-      const duration = 350 + Math.random() * 550;
+      errDirector.intensity = 0.65 + Math.random() * 0.35;
+      const duration = 550 + Math.random() * 650;
       errDirector.effectEndTime = nowMs + duration;
-      return { staticBurst: 0.0, jitter: errDirector.intensity, frameHold: false };
-    }
-
-    if (chosen === 'hold') {
-      errDirector.intensity = 1.0;
-      const duration = 180 + Math.random() * 240;
-      errDirector.effectEndTime = nowMs + duration;
-      return { staticBurst: 0.0, jitter: 0.0, frameHold: true };
+      lastLoopSnapMs = 0;
+      return { staticBurst: 0.0, jitter: errDirector.intensity, loopPhase: 0.5, frameDropActive: false };
     }
   }
 
   clearOsdTexture();
-  return { staticBurst: 0.0, jitter: 0.0, frameHold: false };
+  return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
 }
 
 // ==========================================
@@ -524,8 +513,6 @@ function createVideoThumbnailUrl(videoUrl) {
 
       const snap = () => {
         try {
-          const w = tempVid.videoWidth || 180;
-          const h = tempVid.videoHeight || 320;
           const thumbCanvas = document.createElement('canvas');
           thumbCanvas.width = 180;
           thumbCanvas.height = 320;
@@ -1034,14 +1021,25 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
     const activeGlitch = updateGlitchState(nowMs);
     const errState = updateErrDirector(nowMs);
     const isStep = currentMode === 'step';
+    const isJitterLoop = currentMode === 'err' && errState.jitter > 0.001;
     const isThermal = currentMode === 'trm' ? 1.0 : 0.0;
-    const mix1 = isStep && hasGhost1 ? 0.34 : 0.0;
-    const mix2 = isStep && hasGhost2 ? 0.18 : 0.0;
+
+    let mix1 = 0.0;
+    let mix2 = 0.0;
+
+    if (isStep) {
+      mix1 = hasGhost1 ? 0.34 : 0.0;
+      mix2 = hasGhost2 ? 0.18 : 0.0;
+    } else if (isJitterLoop && hasGhost1 && hasGhost2) {
+      // Loop ping-pong indo e vindo entre os dois quadros gravados
+      mix1 = errState.loopPhase * 0.72 * errState.jitter;
+      mix2 = (1.0 - errState.loopPhase) * 0.72 * errState.jitter;
+    }
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
 
-    if (!errState.frameHold || forceFreshFrame) {
+    if (!errState.frameDropActive || forceFreshFrame) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
     }
 
@@ -1067,6 +1065,12 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
 
     if (isStep) {
       pushGhostFrameFromCanvas();
+    } else if (isJitterLoop) {
+      // Captura alguns frames iniciais para repetir em looping indo e vindo
+      if (!hasGhost1 || !hasGhost2 || (nowMs - lastLoopSnapMs >= 95 && Math.random() < 0.45)) {
+        lastLoopSnapMs = nowMs;
+        pushGhostFrameFromCanvas();
+      }
     }
   }
 }
@@ -1080,6 +1084,18 @@ function render(nowMs = performance.now()) {
     const stepIntervalMs = 1000 / 12;
     if (nowMs - lastStepDrawMs >= stepIntervalMs) {
       lastStepDrawMs = nowMs;
+      drawFrame(nowMs);
+    }
+  } else if (currentMode === 'err') {
+    const errState = updateErrDirector(nowMs);
+    if (errState.frameDropActive) {
+      // Queda brusca de frames durante NO SIGNAL (~5 FPS irregulares)
+      const dropIntervalMs = 175 + Math.random() * 95;
+      if (nowMs - lastErrFrameDropMs >= dropIntervalMs) {
+        lastErrFrameDropMs = nowMs;
+        drawFrame(nowMs);
+      }
+    } else {
       drawFrame(nowMs);
     }
   } else {
