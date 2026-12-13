@@ -54,7 +54,7 @@ const FRAGMENT_SHADER_SOURCE = `
     return corrected;
   }
 
-  // Fisheye redondo limpo sem estourar tan() nem criar anel/borda distorcida
+  // Fisheye redondo com curva suave sem estourar nas bordas
   vec2 applyFisheye(vec2 normCoord, float strength, out float r) {
     r = length(normCoord);
     if (strength <= 0.001 || r <= 0.00001) {
@@ -67,7 +67,7 @@ const FRAGMENT_SHADER_SOURCE = `
     distortedR = mix(rClamped, distortedR * 0.90, strength);
     if (r > 1.0) {
       float edgeVal = mix(1.0, 0.90, strength);
-      distortedR = edgeVal + (r - 1.0);
+      distortedR = edgeVal + (r - 1.0) * 0.45;
     }
     return vec2(cos(theta), sin(theta)) * distortedR;
   }
@@ -95,12 +95,15 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 warpedNorm = vec2(warpedCircle.x, warpedCircle.y * aspect);
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
-    float lensRadius = mix(2.4, 0.98, u_fisheye);
+    float lensRadius = mix(2.4, 0.96, u_fisheye);
 
     if (u_fisheye > 0.05 && r > lensRadius) {
       gl_FragColor = vec4(0.01, 0.015, 0.01, 1.0);
       return;
     }
+
+    // Evita esticar pixels das extremidades quando a curvatura da lente ultrapassa a área útil
+    float outsideMask = smoothstep(0.03, 0.0, min(min(finalUV.x, 1.0 - finalUV.x), min(finalUV.y, 1.0 - finalUV.y)));
 
     // =========================================================
     // 1. GLITCH ALEATÓRIO INTERMITENTE (sem esticar topo/base)
@@ -135,7 +138,7 @@ const FRAGMENT_SHADER_SOURCE = `
 
     vec2 shiftedUV = vec2(finalUV.x + glitchShiftX, finalUV.y + glitchRollY);
 
-    // Aberração cromática contida para não criar borda colorida/esticada no topo e na base
+    // Aberração cromática contida para não criar borda colorida/esticada
     float rCa = min(r, 1.0);
     float caAmount = u_chromatic * 0.011 * (rCa * rCa) + glitchExtraCA;
     vec2 dir = normalize(warpedNorm + vec2(0.0001));
@@ -144,9 +147,9 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 uvG = getAspectCorrectedUV(shiftedUV);
     vec2 uvB = getAspectCorrectedUV(shiftedUV - dir * caAmount);
 
-    float colR = texture2D(u_image, clamp(uvR, 0.002, 0.998)).r;
-    float colG = texture2D(u_image, clamp(uvG, 0.002, 0.998)).g;
-    float colB = texture2D(u_image, clamp(uvB, 0.002, 0.998)).b;
+    float colR = texture2D(u_image, clamp(uvR, 0.003, 0.997)).r;
+    float colG = texture2D(u_image, clamp(uvG, 0.003, 0.997)).g;
+    float colB = texture2D(u_image, clamp(uvB, 0.003, 0.997)).b;
 
     // =========================================================
     // 2. CCD BLOOM ANALÓGICO (Estouro de luzes e halo analógico visível)
@@ -169,7 +172,7 @@ const FRAGMENT_SHADER_SOURCE = `
       bloomAccum /= 7.4;
     }
 
-    vec3 rawRGB = vec3(colR, colG, colB) + bloomAccum * (u_bloom * 3.0);
+    vec3 rawRGB = (vec3(colR, colG, colB) + bloomAccum * (u_bloom * 3.0)) * outsideMask;
 
     float lumR = dot(rawRGB, vec3(0.45, 0.45, 0.10));
     float lumG = dot(rawRGB.gbr, vec3(0.55, 0.35, 0.10));
@@ -210,9 +213,24 @@ const FRAGMENT_SHADER_SOURCE = `
     float scanline = sin(v_texCoord.y * 640.0 * 3.14159) * (0.015 + u_grain * 0.02);
     nightshotColor -= scanline;
 
-    // Vinheta limpa sem anel duplo nem borda distorcida
+    // Vinheta limpa + reflexo ótico curvo de vidro no aro do fisheye
     float edgeFade = 1.0 - smoothstep(lensRadius * 0.78, lensRadius, r);
     nightshotColor *= mix(0.35, 1.0, edgeFade);
+
+    if (u_fisheye > 0.12) {
+      vec2 nDir = normalize(circleCoord + vec2(0.0001));
+      // Reflexo curvo suave ao longo do vidro da lente (sem esticar pixels)
+      float glassCurve = smoothstep(lensRadius * 0.62, lensRadius * 0.96, r) *
+                       (1.0 - smoothstep(lensRadius * 0.96, lensRadius, r));
+      float angle1 = pow(max(dot(nDir, normalize(vec2(-0.65, 0.76))), 0.0), 4.0);
+      float angle2 = pow(max(dot(nDir, normalize(vec2(0.75, -0.66))), 0.0), 6.0) * 0.45;
+      float rimLine = smoothstep(lensRadius - 0.018, lensRadius - 0.004, r) *
+                      (1.0 - smoothstep(lensRadius - 0.004, lensRadius, r));
+
+      vec3 glassTint = mix(vec3(0.72, 0.82, 0.78), vec3(0.28, 0.95, 0.48), u_nightLevel);
+      float reflection = (glassCurve * (angle1 + angle2) * 0.34 + rimLine * 0.16) * u_fisheye;
+      nightshotColor += glassTint * reflection;
+    }
 
     gl_FragColor = vec4(clamp(nightshotColor, 0.0, 1.0), 1.0);
   }
