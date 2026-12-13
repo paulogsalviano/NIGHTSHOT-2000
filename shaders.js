@@ -127,13 +127,9 @@ const FRAGMENT_SHADER_SOURCE = `
     float lensRadius = mix(2.4, 0.96, u_fisheye);
     float r = 0.0;
     vec2 warpedCircle = applyBulgeFisheye(circleCoord, u_fisheye, lensRadius, r);
+    bool outsideFisheye = (u_fisheye > 0.05 && r > lensRadius);
 
-    if (u_fisheye > 0.05 && r > lensRadius) {
-      gl_FragColor = vec4(0.01, 0.015, 0.01, 1.0);
-      return;
-    }
-
-    vec2 warpedNorm = vec2(warpedCircle.x, warpedCircle.y * aspect);
+    vec2 warpedNorm = outsideFisheye ? circleCoord : vec2(warpedCircle.x, warpedCircle.y * aspect);
     vec2 finalUV = warpedNorm * 0.5 + 0.5;
 
     // Coordenadas adaptadas ao visor em 9:16 ou 16:9
@@ -394,6 +390,10 @@ const FRAGMENT_SHADER_SOURCE = `
         : mix(vec3(0.70, 0.80, 0.76), vec3(0.24, 0.90, 0.44), u_nightLevel);
       float reflection = (glassCurve * angle1 * 0.28 + rimLine * 0.14) * u_fisheye;
       outputColor += glassTint * reflection;
+    }
+
+    if (outsideFisheye) {
+      outputColor = vec3(0.01, 0.015, 0.01);
     }
 
     vec4 osdSample = texture2D(u_osdTex, v_texCoord);
