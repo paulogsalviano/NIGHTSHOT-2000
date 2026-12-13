@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.30</title>
+  <title>NIGHTSHOT 2000 // V2.31</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=230" />
+  <link rel="stylesheet" href="style.css?v=231" />
 </head>
 <body>
   <div class="handycam-chassis">
@@ -19,7 +19,7 @@
       <!-- Flash visual de obturador de foto -->
       <div id="shutter-flash" class="shutter-flash"></div>
 
-      <!-- Camada HUD MiniDV / Sony NightShot (adapta-se ao visor sem rotacionar a caixa inteira) -->
+      <!-- Camada HUD MiniDV / Sony NightShot (adapta-se horizontalmente ao visor no modo 16:9) -->
       <div class="hud-overlay" id="hud-overlay">
         <div class="hud-top">
           <div class="hud-left">
@@ -188,7 +188,7 @@
   <!-- Elemento de vídeo oculto (playsinline obrigatório no iOS Safari) -->
   <video id="camera-feed" playsinline muted autoplay style="display:none;"></video>
 
-  <script src="shaders.js?v=230"></script>
-  <script src="app.js?v=230"></script>
+  <script src="shaders.js?v=231"></script>
+  <script src="app.js?v=231"></script>
 </body>
 </html>

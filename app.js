@@ -120,7 +120,7 @@ let activePreviewId = null;
 // Modos de captura:
 // 'std'  -> Standard 30 FPS NightShot
 // 'step' -> Step-Printing 12 FPS + Quadros Fantasmas
-// 'err'  -> Jitter (0.1s a 4s) com looping ping-pong + bad tracking + CRT scanlines; e NO SIGNAL (0.1s a 4s) com queda brusca de frames
+// 'err'  -> Jitter (0.1s a 4s) com looping ping-pong + bad tracking + CRT scanlines; e NO SIGNAL (0.1s a 4s) com queda brusca de frames; além do HUD burn-in piscando + aviso "error" vermelho discreto
 // 'trm'  -> Visão Térmica Roxo / Rosa / Vermelho
 const CAPTURE_MODES = ['std', 'step', 'err', 'trm'];
 let lastStepDrawMs = 0;
@@ -133,12 +133,12 @@ let hasGhost1 = false;
 let hasGhost2 = false;
 let lastLoopSnapMs = 0;
 
-// Canvas OSD para queimar "NO SIGNAL" direto no vídeo/foto quando acontecer no signal
+// Canvas OSD para queimar "NO SIGNAL" e o burn-in de HUD + aviso "error" vermelho no modo ERR
 const osdCanvas = document.createElement('canvas');
 osdCanvas.width = 720;
 osdCanvas.height = 1280;
 const osdCtx = osdCanvas.getContext('2d');
-let lastOsdDrawnState = 'off';
+let lastOsdSignature = '';
 
 // Armazenamento de mídias capturadas na sessão
 const capturedItems = []; // { id, type, filename, blob, url, thumbUrl, dateStr, timeStr, sizeStr }
@@ -158,7 +158,7 @@ function randomDurationMs(minSec = 0.1, maxSec = 4.0) {
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v10';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v11';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -238,53 +238,187 @@ function resetGhostFrames() {
   gl.activeTexture(gl.TEXTURE0);
 }
 
-function clearOsdTexture() {
-  if (lastOsdDrawnState === 'off') return;
-  lastOsdDrawnState = 'off';
-  osdCtx.clearRect(0, 0, osdCanvas.width, osdCanvas.height);
+function uploadOsdCanvas() {
   gl.activeTexture(gl.TEXTURE3);
   gl.bindTexture(gl.TEXTURE_2D, osdTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, osdCanvas);
   gl.activeTexture(gl.TEXTURE0);
 }
 
-function drawNoSignalOsd(intensity, nowMs) {
-  const blinkPhase = Math.floor(nowMs / 120) % 2 === 0;
-  const jitterX = (Math.random() - 0.5) * 14 * intensity;
-  const jitterY = (Math.random() - 0.5) * 8 * intensity;
-
+function clearOsdTexture() {
+  if (lastOsdSignature === 'off') return;
+  lastOsdSignature = 'off';
   osdCtx.clearRect(0, 0, osdCanvas.width, osdCanvas.height);
+  uploadOsdCanvas();
+}
 
-  if (blinkPhase || intensity > 0.75) {
+function renderBurnedHudAndError(ctx, w, h, landscape, blinkHudOn, showRedError, nowMs) {
+  const recText = recIndicator.textContent || 'STBY';
+  const tcText = timecodeEl.textContent || '00:00:00:00';
+  const tagText = hudIrTag.textContent || 'SYS ERR [AUTO]';
+  const resText = hudResLabel.textContent || `720P ${landscape ? '16:9' : '9:16'}`;
+  const teleText = `${hudFlashState.textContent} ${hudFisheyeVal.textContent} ${hudZoomVal.textContent} ${hudGrainVal.textContent} ${hudBloomVal.textContent}`;
+  const dateText = hudDate.textContent || '12 DEC 2000';
+
+  if (blinkHudOn) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(77, 255, 115, 0.72)';
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = 'rgba(77, 255, 115, 0.76)';
+    ctx.strokeStyle = 'rgba(77, 255, 115, 0.76)';
+
+    if (landscape) {
+      const padX = Math.round(w * 0.045);
+      const padY = Math.round(h * 0.045);
+      const fontSm = Math.max(15, Math.round(w * 0.022));
+      const fontXs = Math.max(13, Math.round(w * 0.019));
+
+      ctx.font = `bold ${fontSm}px "Courier New", Courier, monospace`;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'left';
+      ctx.fillText(recText, padX, padY);
+      ctx.fillText(tcText, padX, padY + fontSm + 4);
+
+      ctx.textAlign = 'center';
+      ctx.fillText(tagText, w * 0.5, padY + 2);
+
+      ctx.textAlign = 'right';
+      ctx.fillText(resText, w - padX, padY);
+
+      ctx.textBaseline = 'bottom';
+      ctx.font = `bold ${fontXs}px "Courier New", Courier, monospace`;
+      ctx.textAlign = 'left';
+      ctx.fillText(teleText, padX, h - padY - fontXs - 4);
+
+      ctx.textAlign = 'right';
+      ctx.fillText(dateText, w - padX, h - padY);
+    } else {
+      const padX = Math.round(w * 0.032);
+      const padY = Math.round(h * 0.024);
+      const fontTop = Math.max(18, Math.round(w * 0.028));
+      const fontBot = Math.max(15, Math.round(w * 0.023));
+
+      ctx.font = `bold ${fontTop}px "Courier New", Courier, monospace`;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${recText} ${tcText}`, padX, padY);
+
+      ctx.textAlign = 'center';
+      ctx.fillText(tagText, w * 0.5, padY);
+
+      ctx.textAlign = 'right';
+      ctx.fillText(resText, w - padX, padY);
+
+      ctx.textBaseline = 'bottom';
+      ctx.font = `bold ${fontBot}px "Courier New", Courier, monospace`;
+      ctx.textAlign = 'left';
+      ctx.fillText(teleText, padX, h - padY);
+
+      ctx.textAlign = 'right';
+      ctx.fillText(dateText, w - padX, h - padY);
+    }
+
+    // Mira central burn-in sutil
+    const boxSize = Math.round(Math.min(w, h) * 0.036);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(w * 0.5 - boxSize * 0.5, h * 0.5 - boxSize * 0.5, boxSize, boxSize);
+    ctx.restore();
+  }
+
+  // Aviso "error" vermelho em lugar discreto da tela
+  if (showRedError) {
+    ctx.save();
+    const errFont = landscape
+      ? Math.max(13, Math.round(w * 0.018))
+      : Math.max(14, Math.round(w * 0.021));
+    ctx.font = `bold ${errFont}px "Courier New", Courier, monospace`;
+    ctx.textBaseline = 'bottom';
+
+    const jx = (Math.random() - 0.5) * 3;
+    const jy = (Math.random() - 0.5) * 2;
+
+    if (landscape) {
+      const ex = Math.round(w * 0.045) + jx;
+      const ey = Math.round(h - h * 0.045 - errFont - 24) + jy;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.fillText('error', ex + 1, ey + 1);
+      ctx.fillStyle = 'rgba(255, 42, 42, 0.92)';
+      ctx.fillText('error', ex, ey);
+    } else {
+      const ex = Math.round(w * 0.032) + jx;
+      const ey = Math.round(h - h * 0.024 - errFont - 8) + jy;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.fillText('error', ex + 1, ey + 1);
+      ctx.fillStyle = 'rgba(255, 42, 42, 0.92)';
+      ctx.fillText('error', ex, ey);
+    }
+    ctx.restore();
+  }
+}
+
+function updateErrBurnInOsd(nowMs, errState, landscape = isLandscapeHud) {
+  if (currentMode !== 'err') {
+    clearOsdTexture();
+    return;
+  }
+
+  const isNoSignal = errState && errState.staticBurst > 0.001;
+  // HUD burn-in pisca intermitentemente no modo ERR
+  const blinkPhase = Math.floor(nowMs / 240);
+  const blinkHudOn = (blinkPhase % 3) !== 0;
+  const showRedError = Math.floor(nowMs / 190) % 2 === 0;
+  const noSignalBlink = isNoSignal && (Math.floor(nowMs / 120) % 2 === 0 || errState.staticBurst > 0.75);
+
+  const sig = `${landscape ? 'L' : 'P'}|${blinkHudOn ? 1 : 0}|${showRedError ? 1 : 0}|${noSignalBlink ? 1 : 0}|${Math.floor(nowMs / 90)}`;
+  if (sig === lastOsdSignature) return;
+  lastOsdSignature = sig;
+
+  const w = osdCanvas.width;
+  const h = osdCanvas.height;
+  osdCtx.clearRect(0, 0, w, h);
+
+  renderBurnedHudAndError(osdCtx, w, h, landscape, blinkHudOn, showRedError, nowMs);
+
+  if (noSignalBlink) {
+    const intensity = errState.staticBurst || 0.8;
+    const jitterX = (Math.random() - 0.5) * 14 * intensity;
+    const jitterY = (Math.random() - 0.5) * 8 * intensity;
+
     osdCtx.save();
-    const cx = osdCanvas.width * 0.5 + jitterX;
-    const cy = osdCanvas.height * 0.5 + jitterY;
+    const cx = w * 0.5 + jitterX;
+    const cy = h * 0.5 + jitterY;
 
     osdCtx.translate(cx, cy);
-    osdCtx.fillStyle = 'rgba(0, 0, 0, 0.76)';
-    osdCtx.fillRect(-205, -38, 410, 76);
+    if (landscape) {
+      osdCtx.rotate(-Math.PI / 2);
+    }
+
+    const boxW = landscape ? 310 : 410;
+    const boxH = landscape ? 58 : 76;
+    const fontPx = landscape ? 32 : 42;
+
+    osdCtx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+    osdCtx.fillRect(-boxW * 0.5, -boxH * 0.5, boxW, boxH);
 
     osdCtx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
     osdCtx.lineWidth = 3;
-    osdCtx.strokeRect(-205, -38, 410, 76);
+    osdCtx.strokeRect(-boxW * 0.5, -boxH * 0.5, boxW, boxH);
 
-    osdCtx.font = 'bold 42px "Courier New", Courier, monospace';
+    osdCtx.font = `bold ${fontPx}px "Courier New", Courier, monospace`;
     osdCtx.textAlign = 'center';
     osdCtx.textBaseline = 'middle';
 
     osdCtx.fillStyle = '#000000';
-    osdCtx.fillText('NO SIGNAL', 3, 3);
+    osdCtx.fillText('NO SIGNAL', 2.5, 2.5);
 
     osdCtx.fillStyle = '#ffffff';
     osdCtx.fillText('NO SIGNAL', 0, 0);
     osdCtx.restore();
   }
 
-  lastOsdDrawnState = 'on';
-  gl.activeTexture(gl.TEXTURE3);
-  gl.bindTexture(gl.TEXTURE_2D, osdTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, osdCanvas);
-  gl.activeTexture(gl.TEXTURE0);
+  uploadOsdCanvas();
 }
 
 function resetErrDirector(nowMs = performance.now()) {
@@ -295,7 +429,7 @@ function resetErrDirector(nowMs = performance.now()) {
   errDirector.nextEventTime = nowMs + 1400 + Math.random() * 2200;
   errDirector.lastType = null;
   lastErrFrameDropMs = 0;
-  clearOsdTexture();
+  lastOsdSignature = '';
 }
 
 function updateOrientationUI() {
@@ -313,8 +447,9 @@ function updateOrientationUI() {
     btnHudOrient.classList.remove('landscape-active');
   }
 
-  if (errDirector.activeEffect === 'nosignal') {
-    drawNoSignalOsd(errDirector.intensity || 0.8, performance.now());
+  if (currentMode === 'err') {
+    lastOsdSignature = '';
+    updateErrBurnInOsd(performance.now(), { staticBurst: errDirector.activeEffect === 'nosignal' ? (errDirector.intensity || 0.8) : 0.0 }, isLandscapeHud);
   }
 }
 
@@ -421,64 +556,51 @@ function updateErrDirector(nowMs) {
     if (errDirector.activeEffect !== null) {
       errDirector.activeEffect = null;
       errDirector.intensity = 0.0;
-      clearOsdTexture();
     }
+    clearOsdTexture();
     return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
   }
+
+  let stateOut = { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
 
   if (errDirector.activeEffect !== null) {
     if (nowMs >= errDirector.effectEndTime) {
       errDirector.activeEffect = null;
       errDirector.intensity = 0.0;
-      clearOsdTexture();
       errDirector.nextEventTime = nowMs + 1600 + Math.random() * 3400;
-      return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
-    }
-
-    if (errDirector.activeEffect === 'nosignal') {
+    } else if (errDirector.activeEffect === 'nosignal') {
       const pulse = Math.min(
         1.0,
         Math.max(0.55, errDirector.intensity + (Math.random() - 0.5) * 0.22)
       );
-      drawNoSignalOsd(pulse, nowMs);
-      return { staticBurst: pulse, jitter: 0.0, loopPhase: 0.0, frameDropActive: true };
-    }
-
-    if (errDirector.activeEffect === 'jitter') {
-      clearOsdTexture();
+      stateOut = { staticBurst: pulse, jitter: 0.0, loopPhase: 0.0, frameDropActive: true };
+    } else if (errDirector.activeEffect === 'jitter') {
       const elapsedInJitter = Math.max(0, (nowMs - errDirector.effectStartTime) * 0.001);
-      // Oscilação ping-pong de ida e volta entre os frames capturados no loop
       const loopPhase = 0.5 + 0.5 * Math.sin(elapsedInJitter * 14.0);
-      return { staticBurst: 0.0, jitter: errDirector.intensity, loopPhase, frameDropActive: false };
+      stateOut = { staticBurst: 0.0, jitter: errDirector.intensity, loopPhase, frameDropActive: false };
     }
-  }
-
-  if (nowMs >= errDirector.nextEventTime) {
+  } else if (nowMs >= errDirector.nextEventTime) {
     const candidates = ['nosignal', 'jitter'].filter(t => t !== errDirector.lastType);
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
     errDirector.activeEffect = chosen;
     errDirector.lastType = chosen;
     errDirector.effectStartTime = nowMs;
 
-    // Duração aleatória entre 0.1s e 4.0s para NO SIGNAL e JITTER
     const randomDurMs = randomDurationMs(0.1, 4.0);
     errDirector.effectEndTime = nowMs + randomDurMs;
 
     if (chosen === 'nosignal') {
       errDirector.intensity = 0.72 + Math.random() * 0.28;
-      drawNoSignalOsd(errDirector.intensity, nowMs);
-      return { staticBurst: errDirector.intensity, jitter: 0.0, loopPhase: 0.0, frameDropActive: true };
-    }
-
-    if (chosen === 'jitter') {
+      stateOut = { staticBurst: errDirector.intensity, jitter: 0.0, loopPhase: 0.0, frameDropActive: true };
+    } else if (chosen === 'jitter') {
       errDirector.intensity = 0.65 + Math.random() * 0.35;
       lastLoopSnapMs = 0;
-      return { staticBurst: 0.0, jitter: errDirector.intensity, loopPhase: 0.5, frameDropActive: false };
+      stateOut = { staticBurst: 0.0, jitter: errDirector.intensity, loopPhase: 0.5, frameDropActive: false };
     }
   }
 
-  clearOsdTexture();
-  return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
+  updateErrBurnInOsd(nowMs, stateOut, isLandscapeHud);
+  return stateOut;
 }
 
 // ==========================================
@@ -1058,7 +1180,6 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
       mix1 = hasGhost1 ? 0.34 : 0.0;
       mix2 = hasGhost2 ? 0.18 : 0.0;
     } else if (isJitterLoop && hasGhost1 && hasGhost2) {
-      // Loop ping-pong indo e vindo entre os dois quadros gravados
       mix1 = errState.loopPhase * 0.72 * errState.jitter;
       mix2 = (1.0 - errState.loopPhase) * 0.72 * errState.jitter;
     }
@@ -1116,7 +1237,6 @@ function render(nowMs = performance.now()) {
   } else if (currentMode === 'err') {
     const errState = updateErrDirector(nowMs);
     if (errState.frameDropActive) {
-      // Queda brusca de frames durante NO SIGNAL (~5 FPS irregulares)
       const dropIntervalMs = 175 + Math.random() * 95;
       if (nowMs - lastErrFrameDropMs >= dropIntervalMs) {
         lastErrFrameDropMs = nowMs;

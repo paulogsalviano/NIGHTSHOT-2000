@@ -89,7 +89,7 @@ html, body {
   transition: none;
 }
 
-/* Camada HUD Retrô Sony Handycam: adapta-se ao visor sem rotacionar o container */
+/* Camada HUD Retrô Sony Handycam: adapta-se ao visor sem sair dele */
 .hud-overlay {
   position: absolute;
   inset: 0;
@@ -104,9 +104,54 @@ html, body {
   z-index: 4;
 }
 
-/* Modo 16:9: o HUD continua encaixado dentro do visor sem rotacionar a caixa */
+/* Modo 16:9: layout horizontal adaptado dentro do visor (sem estourar as bordas) */
 .hud-overlay.hud-landscape {
-  padding: 12px 10px;
+  padding: 14px 8px;
+}
+
+.hud-overlay.hud-landscape .hud-top {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 4px;
+  font-size: clamp(7px, 1.85vw, 9.5px);
+}
+
+.hud-overlay.hud-landscape .hud-left {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.hud-overlay.hud-landscape .hud-center {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 1px;
+}
+
+.hud-overlay.hud-landscape .hud-right {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.hud-overlay.hud-landscape .hud-bottom {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  font-size: clamp(7px, 1.8vw, 9px);
+}
+
+.hud-overlay.hud-landscape .hud-telemetry {
+  justify-content: space-between;
+  gap: 2px;
+  font-size: 0.9em;
+}
+
+.hud-overlay.hud-landscape .hud-date {
+  align-self: flex-end;
+  font-size: 0.92em;
 }
 
 .hud-top, .hud-bottom {

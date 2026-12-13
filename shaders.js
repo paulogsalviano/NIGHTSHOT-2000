@@ -14,7 +14,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform sampler2D u_image;
   uniform sampler2D u_ghost1;      // Frame anterior recente (filme queimado / step ghost / ping-pong loop)
   uniform sampler2D u_ghost2;      // Frame anterior mais antigo (filme queimado / step ghost / ping-pong loop)
-  uniform sampler2D u_osdTex;      // Camada OSD queimada no vídeo ("NO SIGNAL")
+  uniform sampler2D u_osdTex;      // Camada OSD queimada no vídeo ("NO SIGNAL" / burn-in HUD + ERROR)
   uniform float u_ghostMix1;     // Peso do frame fantasma 1 (0.0 a 1.0)
   uniform float u_ghostMix2;     // Peso do frame fantasma 2 (0.0 a 1.0)
   uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280)
@@ -397,7 +397,7 @@ const FRAGMENT_SHADER_SOURCE = `
     }
 
     // =========================================================
-    // 4. MENSAGEM OSD QUEIMADA NO VÍDEO ("NO SIGNAL")
+    // 4. CAMADA OSD QUEIMADA NO VÍDEO ("NO SIGNAL" / BURN-IN ERR)
     // =========================================================
     vec4 osdSample = texture2D(u_osdTex, v_texCoord);
     if (osdSample.a > 0.01) {
