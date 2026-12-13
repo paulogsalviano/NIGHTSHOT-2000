@@ -62,8 +62,12 @@ let renderLoopRunning = false;
 let wakeLock = null;
 let sharedAudioCtx = null;
 
-// Modos de captura: 'std' | 'step'
-const CAPTURE_MODES = ['std', 'step'];
+// Modos de captura:
+// 'std'  -> Standard 30 FPS NightShot
+// 'step' -> Step-Printing 12 FPS + Quadros Fantasmas
+// 'err'  -> Drop-Out / Static Bursts frequentes + "LOW SIGNAL" queimado no vídeo
+// 'trm'  -> Visão Térmica Roxo / Rosa / Vermelho
+const CAPTURE_MODES = ['std', 'step', 'err', 'trm'];
 let lastStepDrawMs = 0;
 
 // Buffer de quadros fantasmas para o modo STEP (filme queimado)
@@ -71,6 +75,13 @@ const ghostSnapCanvas = document.createElement('canvas');
 const ghostSnapCtx = ghostSnapCanvas.getContext('2d', { willReadFrequently: true });
 let hasGhost1 = false;
 let hasGhost2 = false;
+
+// Canvas OSD para queimar "LOW SIGNAL" direto no vídeo/foto quando o static burst ficar intenso
+const osdCanvas = document.createElement('canvas');
+osdCanvas.width = 720;
+osdCanvas.height = 1280;
+const osdCtx = osdCanvas.getContext('2d');
+let lastOsdDrawnState = 'off';
 
 // Armazenamento de mídias capturadas na sessão
 const capturedItems = []; // { id, type, filename, blob, url, dateStr, timeStr, sizeStr }
@@ -86,7 +97,7 @@ const RESOLUTIONS = {
 // ==========================================
 // 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
 // ==========================================
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v4';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v5';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -104,7 +115,7 @@ function loadSavedSettings() {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw);
-    const modeVal = parsed.captureMode === 'step' ? 'step' : 'std';
+    const modeVal = CAPTURE_MODES.includes(parsed.captureMode) ? parsed.captureMode : 'std';
     return {
       nightLevel: typeof parsed.nightLevel === 'number' ? parsed.nightLevel : DEFAULT_SETTINGS.nightLevel,
       grain: typeof parsed.grain === 'number' ? parsed.grain : DEFAULT_SETTINGS.grain,
@@ -161,16 +172,79 @@ function resetGhostFrames() {
   gl.activeTexture(gl.TEXTURE0);
 }
 
+function clearOsdTexture() {
+  if (lastOsdDrawnState === 'off') return;
+  lastOsdDrawnState = 'off';
+  osdCtx.clearRect(0, 0, osdCanvas.width, osdCanvas.height);
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, osdTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, osdCanvas);
+  gl.activeTexture(gl.TEXTURE0);
+}
+
+function drawLowSignalOsd(intensity, nowMs) {
+  // Pisca de forma irregular no meio da tela durante rajadas intensas de static burst
+  const blinkPhase = Math.floor(nowMs / 110) % 2 === 0;
+  const jitterX = (Math.random() - 0.5) * 14 * intensity;
+  const jitterY = (Math.random() - 0.5) * 8 * intensity;
+
+  osdCtx.clearRect(0, 0, osdCanvas.width, osdCanvas.height);
+
+  if (blinkPhase || intensity > 0.78) {
+    const cx = osdCanvas.width * 0.5 + jitterX;
+    const cy = osdCanvas.height * 0.5 + jitterY;
+
+    osdCtx.save();
+    osdCtx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+    osdCtx.fillRect(cx - 210, cy - 38, 420, 76);
+
+    osdCtx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    osdCtx.lineWidth = 3;
+    osdCtx.strokeRect(cx - 210, cy - 38, 420, 76);
+
+    osdCtx.font = 'bold 42px "Courier New", Courier, monospace';
+    osdCtx.textAlign = 'center';
+    osdCtx.textBaseline = 'middle';
+
+    // Sombra preta sólida estilo OSD de videocassete / TV de tubo
+    osdCtx.fillStyle = '#000000';
+    osdCtx.fillText('LOW SIGNAL', cx + 3, cy + 3);
+
+    osdCtx.fillStyle = '#ffffff';
+    osdCtx.fillText('LOW SIGNAL', cx, cy);
+    osdCtx.restore();
+  }
+
+  lastOsdDrawnState = 'on';
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, osdTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, osdCanvas);
+  gl.activeTexture(gl.TEXTURE0);
+}
+
 function updateModeUI() {
-  btnMode.classList.remove('mode-step');
+  btnMode.classList.remove('mode-step', 'mode-err', 'mode-trm');
   if (currentMode === 'step') {
     btnMode.textContent = 'MODE: STEP';
     btnMode.classList.add('mode-step');
     hudIrTag.textContent = 'STEP-PRINT [12F]';
+    clearOsdTexture();
+  } else if (currentMode === 'err') {
+    btnMode.textContent = 'MODE: ERR';
+    btnMode.classList.add('mode-err');
+    hudIrTag.textContent = 'TAPE ERR [BURST]';
+    resetGhostFrames();
+  } else if (currentMode === 'trm') {
+    btnMode.textContent = 'MODE: TRM';
+    btnMode.classList.add('mode-trm');
+    hudIrTag.textContent = 'THERMAL [IR-PRV]';
+    resetGhostFrames();
+    clearOsdTexture();
   } else {
     btnMode.textContent = 'MODE: STD';
     hudIrTag.textContent = 'NIGHTSHOT [IR]';
     resetGhostFrames();
+    clearOsdTexture();
   }
   btnPhoto.textContent = '[◎] PHOTO';
 }
@@ -199,7 +273,7 @@ function syncControlsFromParams() {
 }
 
 // ==========================================
-// 2. MOTOR DE GLITCH ALEATÓRIO INTERMITENTE
+// 2. MOTOR DE GLITCH & STATIC BURSTS (MODE: ERR)
 // ==========================================
 const glitchState = {
   isBursting: false,
@@ -231,6 +305,62 @@ function updateGlitchState(nowMs) {
       glitchState.burstEndTime = nowMs + burstDuration;
       return params.glitchAmount;
     }
+    return 0.0;
+  }
+}
+
+// Rajadas frequentes e aleatórias de Drop-Out / Static Bursts no MODE: ERR
+const errStaticState = {
+  isBursting: false,
+  burstEndTime: 0,
+  nextBurstTime: performance.now() + 500,
+  currentIntensity: 0.0
+};
+
+function updateErrStaticState(nowMs) {
+  if (currentMode !== 'err') {
+    errStaticState.isBursting = false;
+    errStaticState.currentIntensity = 0.0;
+    clearOsdTexture();
+    return 0.0;
+  }
+
+  if (errStaticState.isBursting) {
+    if (nowMs >= errStaticState.burstEndTime) {
+      errStaticState.isBursting = false;
+      errStaticState.currentIntensity = 0.0;
+      // Pausas curtas entre rajadas (320ms a 1450ms) para ser frequente e imprevisível
+      errStaticState.nextBurstTime = nowMs + 320 + Math.random() * 1130;
+      clearOsdTexture();
+      return 0.0;
+    }
+    // Oscila levemente dentro da própria rajada
+    const pulse = Math.min(1.0, Math.max(0.25, errStaticState.currentIntensity + (Math.random() - 0.5) * 0.22));
+    if (pulse >= 0.56) {
+      drawLowSignalOsd(pulse, nowMs);
+    } else {
+      clearOsdTexture();
+    }
+    return pulse;
+  } else {
+    if (nowMs >= errStaticState.nextBurstTime) {
+      errStaticState.isBursting = true;
+      // Intensidade aleatória (0.30 leve até 1.0 pesadão que dispara "LOW SIGNAL")
+      const roll = Math.random();
+      errStaticState.currentIntensity = roll < 0.42
+        ? (0.32 + Math.random() * 0.24)
+        : (0.60 + Math.random() * 0.40);
+      const duration = 180 + Math.random() * (340 + errStaticState.currentIntensity * 420);
+      errStaticState.burstEndTime = nowMs + duration;
+
+      if (errStaticState.currentIntensity >= 0.56) {
+        drawLowSignalOsd(errStaticState.currentIntensity, nowMs);
+      } else {
+        clearOsdTexture();
+      }
+      return errStaticState.currentIntensity;
+    }
+    clearOsdTexture();
     return 0.0;
   }
 }
@@ -474,7 +604,7 @@ const texLoc = gl.getAttribLocation(program, 'a_texCoord');
 gl.enableVertexAttribArray(texLoc);
 gl.vertexAttribPointer(texLoc, 2, gl.FLOAT, false, 0, 0);
 
-function createGhostTexture(unitEnum) {
+function createAuxTexture(unitEnum, transparent = false) {
   const tex = gl.createTexture();
   gl.activeTexture(unitEnum);
   gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -482,12 +612,17 @@ function createGhostTexture(unitEnum) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]));
+  const alpha = transparent ? 0 : 255;
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([
+    0, 0, 0, alpha, 0, 0, 0, alpha,
+    0, 0, 0, alpha, 0, 0, 0, alpha
+  ]));
   return tex;
 }
 
-const ghostTex1 = createGhostTexture(gl.TEXTURE1);
-const ghostTex2 = createGhostTexture(gl.TEXTURE2);
+const ghostTex1 = createAuxTexture(gl.TEXTURE1, false);
+const ghostTex2 = createAuxTexture(gl.TEXTURE2, false);
+const osdTex = createAuxTexture(gl.TEXTURE3, true);
 
 const texture = gl.createTexture();
 gl.activeTexture(gl.TEXTURE0);
@@ -500,6 +635,7 @@ gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 const uImage = gl.getUniformLocation(program, 'u_image');
 const uGhost1 = gl.getUniformLocation(program, 'u_ghost1');
 const uGhost2 = gl.getUniformLocation(program, 'u_ghost2');
+const uOsdTex = gl.getUniformLocation(program, 'u_osdTex');
 const uGhostMix1 = gl.getUniformLocation(program, 'u_ghostMix1');
 const uGhostMix2 = gl.getUniformLocation(program, 'u_ghostMix2');
 const uResolution = gl.getUniformLocation(program, 'u_resolution');
@@ -512,11 +648,14 @@ const uNightLevel = gl.getUniformLocation(program, 'u_nightLevel');
 const uBloom = gl.getUniformLocation(program, 'u_bloom');
 const uGlitchActive = gl.getUniformLocation(program, 'u_glitchActive');
 const uGlitchSeed = gl.getUniformLocation(program, 'u_glitchSeed');
+const uStaticBurst = gl.getUniformLocation(program, 'u_staticBurst');
+const uThermalMode = gl.getUniformLocation(program, 'u_thermalMode');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
 
 gl.uniform1i(uImage, 0);
 gl.uniform1i(uGhost1, 1);
 gl.uniform1i(uGhost2, 2);
+gl.uniform1i(uOsdTex, 3);
 
 syncControlsFromParams();
 
@@ -643,7 +782,9 @@ function pushGhostFrameFromCanvas() {
 function drawFrame(nowMs = performance.now()) {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
     const activeGlitch = updateGlitchState(nowMs);
+    const activeStatic = updateErrStaticState(nowMs);
     const isStep = currentMode === 'step';
+    const isThermal = currentMode === 'trm' ? 1.0 : 0.0;
     const mix1 = isStep && hasGhost1 ? 0.34 : 0.0;
     const mix2 = isStep && hasGhost2 ? 0.18 : 0.0;
 
@@ -662,6 +803,8 @@ function drawFrame(nowMs = performance.now()) {
     gl.uniform1f(uBloom, params.bloom);
     gl.uniform1f(uGlitchActive, activeGlitch);
     gl.uniform1f(uGlitchSeed, glitchState.seed);
+    gl.uniform1f(uStaticBurst, activeStatic);
+    gl.uniform1f(uThermalMode, isThermal);
     gl.uniform1f(uMirror, params.mirror);
     gl.uniform1f(uGhostMix1, mix1);
     gl.uniform1f(uGhostMix2, mix2);

@@ -14,6 +14,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform sampler2D u_image;
   uniform sampler2D u_ghost1;      // Frame anterior recente (filme queimado / step ghost)
   uniform sampler2D u_ghost2;      // Frame anterior mais antigo (filme queimado / step ghost)
+  uniform sampler2D u_osdTex;      // Camada OSD queimada no vídeo (ex: "LOW SIGNAL")
   uniform float u_ghostMix1;     // Peso do frame fantasma 1 (0.0 a 1.0)
   uniform float u_ghostMix2;     // Peso do frame fantasma 2 (0.0 a 1.0)
   uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280)
@@ -26,6 +27,8 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_bloom;         // 0.0 a 1.0 (CCD Bloom / estouro de luz analógico)
   uniform float u_glitchActive;  // 0.0 a 1.0 (rajada intermitente de glitch de fita MiniDV)
   uniform float u_glitchSeed;    // Semente aleatória da rajada atual
+  uniform float u_staticBurst;   // 0.0 a 1.0 (rajada de Drop-Out / Static Bursts no modo ERR)
+  uniform float u_thermalMode;   // 1.0 = Visão Térmica Roxo / Rosa / Vermelho, 0.0 = NightShot
   uniform float u_mirror;        // 1.0 = câmera frontal, 0.0 = traseira
 
   varying vec2 v_texCoord;
@@ -84,6 +87,26 @@ const FRAGMENT_SHADER_SOURCE = `
     return s * knee * (0.5 + 0.5 * knee);
   }
 
+  // Paleta térmica: roxo profundo -> magenta/rosa -> vermelho -> branco rosado quente
+  vec3 thermalPinkPurpleRed(float t) {
+    t = clamp(t, 0.0, 1.0);
+    vec3 c0 = vec3(0.05, 0.01, 0.14); // fundo frio quase preto-violeta
+    vec3 c1 = vec3(0.36, 0.05, 0.58); // roxo intenso
+    vec3 c2 = vec3(0.86, 0.14, 0.62); // rosa / magenta vibrante
+    vec3 c3 = vec3(0.98, 0.12, 0.18); // vermelho quente
+    vec3 c4 = vec3(1.00, 0.72, 0.84); // núcleo superaquecido
+
+    if (t < 0.28) {
+      return mix(c0, c1, t / 0.28);
+    } else if (t < 0.58) {
+      return mix(c1, c2, (t - 0.28) / 0.30);
+    } else if (t < 0.84) {
+      return mix(c2, c3, (t - 0.58) / 0.26);
+    } else {
+      return mix(c3, c4, (t - 0.84) / 0.16);
+    }
+  }
+
   void main() {
     float aspect = u_resolution.x / u_resolution.y;
 
@@ -116,7 +139,6 @@ const FRAGMENT_SHADER_SOURCE = `
       float bandRand = hash(vec2(bandIndex, tStep + u_glitchSeed));
       float fineBand = hash(vec2(floor(finalUV.y * 76.0), tStep * 1.7 + u_glitchSeed));
 
-      // Tirinhas horizontais que puxam pedaços deslocados da própria imagem
       if (bandRand > 0.68) {
         glitchShiftX += (bandRand - 0.84) * 0.22 * u_glitchActive;
         glitchBurstBand = 1.0;
@@ -131,9 +153,22 @@ const FRAGMENT_SHADER_SOURCE = `
         glitchRollY = (vJitter - 0.81) * 0.022 * u_glitchActive;
       }
 
-      // Micro-flicker de exposição no quadro durante a rajada
       float fSeed = hash1(tStep * 2.3 + u_glitchSeed * 7.0);
       frameFlicker = mix(1.0, 0.78 + fSeed * 0.42, clamp(u_glitchActive * 0.65, 0.0, 0.65));
+    }
+
+    // Drop-out horizontal tear extra quando u_staticBurst está ativo (MODE: ERR)
+    if (u_staticBurst > 0.001) {
+      float sStep = floor(u_time * 34.0);
+      float tearBand = hash(vec2(floor(finalUV.y * 19.0), sStep + 3.1));
+      if (tearBand > (0.76 - u_staticBurst * 0.34)) {
+        glitchShiftX += (tearBand - 0.65) * 0.34 * u_staticBurst;
+        glitchBurstBand = max(glitchBurstBand, u_staticBurst);
+      }
+      float dropRoll = hash1(sStep * 4.7);
+      if (dropRoll > 0.55) {
+        glitchRollY += (dropRoll - 0.75) * 0.045 * u_staticBurst;
+      }
     }
 
     vec2 shiftedUV = clamp(
@@ -146,8 +181,9 @@ const FRAGMENT_SHADER_SOURCE = `
 
     // Aberração cromática aplicada SOMENTE nas listras ativas do glitch
     vec3 baseSample;
-    if (glitchBurstBand > 0.01 && u_glitchActive > 0.001) {
-      float caSpread = (0.005 + 0.014 * u_glitchActive) * glitchBurstBand;
+    if (glitchBurstBand > 0.01 && (u_glitchActive > 0.001 || u_staticBurst > 0.001)) {
+      float effectiveBurst = max(u_glitchActive, u_staticBurst);
+      float caSpread = (0.005 + 0.014 * effectiveBurst) * glitchBurstBand;
       vec2 caDir = vec2(caSpread, caSpread * 0.25);
       float rCh = texture2D(u_image, clamp(sampleUV + caDir, 0.003, 0.997)).r;
       float gCh = texture2D(u_image, clampedUV).g;
@@ -199,39 +235,83 @@ const FRAGMENT_SHADER_SOURCE = `
     lumVec = pow(clamp(lumVec * nightGain, 0.0, 1.0), vec3(mix(0.95, 0.80, u_nightLevel)));
     lumVec = smoothstep(0.03, 0.94, lumVec);
 
-    float baseMono = lumVec.g;
-    vec3 neutralIR = vec3(baseMono * 0.92, baseMono * 0.96, baseMono * 0.94);
+    vec3 outputColor;
 
-    vec3 greenPhosphor;
-    greenPhosphor.r = lumVec.r * 0.06 + (lumVec.r - lumVec.g) * 0.40;
-    greenPhosphor.g = lumVec.g * 1.14;
-    greenPhosphor.b = lumVec.b * 0.14 + (lumVec.b - lumVec.g) * 0.50;
+    if (u_thermalMode > 0.5) {
+      // Modo Visão Térmica Roxo / Rosa / Vermelho
+      float heat = dot(rawRGB, vec3(0.34, 0.52, 0.14));
+      heat = pow(clamp(heat * mix(0.95, 1.48, u_nightLevel), 0.0, 1.0), 0.86);
+      heat = smoothstep(0.04, 0.95, heat);
+      outputColor = thermalPinkPurpleRed(heat);
 
-    vec3 nightshotColor = mix(neutralIR, greenPhosphor, u_nightLevel);
+      float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.5, 0.0, 1.0);
+      outputColor = mix(outputColor, vec3(1.0, 0.86, 0.92), bloomCore * 0.78);
+    } else {
+      // Modo NightShot Fósforo Verde
+      float baseMono = lumVec.g;
+      vec3 neutralIR = vec3(baseMono * 0.92, baseMono * 0.96, baseMono * 0.94);
 
-    // Estouro especular visível nas luzes com CCD Bloom alto
-    float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.5, 0.0, 1.0);
-    vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
-    nightshotColor = mix(nightshotColor, blownHighlight, bloomCore * 0.82);
+      vec3 greenPhosphor;
+      greenPhosphor.r = lumVec.r * 0.06 + (lumVec.r - lumVec.g) * 0.40;
+      greenPhosphor.g = lumVec.g * 1.14;
+      greenPhosphor.b = lumVec.b * 0.14 + (lumVec.b - lumVec.g) * 0.50;
+
+      outputColor = mix(neutralIR, greenPhosphor, u_nightLevel);
+
+      float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.5, 0.0, 1.0);
+      vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
+      outputColor = mix(outputColor, blownHighlight, bloomCore * 0.82);
+    }
+
+    // =========================================================
+    // 3. DROP-OUT / STATIC BURSTS (MODE: ERR)
+    // =========================================================
+    if (u_staticBurst > 0.001) {
+      float stTime = floor(u_time * 48.0);
+      vec2 staticCell = floor(v_texCoord * vec2(260.0, 460.0));
+      float snowNoise = hash(staticCell + vec2(stTime * 17.3, stTime * 9.1));
+
+      // Faixas horizontais grossas de chuvisco/estática de fita + dropouts brancos/pretos
+      float stripeGroup = floor(v_texCoord.y * 34.0);
+      float stripeProb = hash(vec2(stripeGroup, stTime * 1.3));
+      float bandSnowMask = step(1.0 - u_staticBurst * 0.72, stripeProb);
+
+      // Pontos de dropout (riscos brancos/estática pura) espalhados pelo quadro
+      float dropoutDot = step(1.0 - u_staticBurst * 0.28, hash(vec2(floor(v_texCoord.x * 140.0), floor(v_texCoord.y * 320.0) + stTime)));
+
+      float staticIntensity = clamp((bandSnowMask * 0.85 + dropoutDot * 0.75) * u_staticBurst, 0.0, 1.0);
+      vec3 snowColor = vec3(snowNoise);
+      if (u_thermalMode > 0.5) {
+        snowColor = mix(vec3(snowNoise), vec3(1.0, 0.45, 0.82), 0.35);
+      } else {
+        snowColor = mix(vec3(snowNoise), vec3(0.72, 1.0, 0.78), 0.25);
+      }
+      outputColor = mix(outputColor, snowColor, staticIntensity);
+    }
 
     // Leve estalo de borda nas tirinhas puxadas do próprio vídeo
     if (glitchBurstBand > 0.01) {
       float edgeStreak = hash(vec2(floor(v_texCoord.x * 180.0), floor(v_texCoord.y * 28.0) + floor(u_time * 30.0)));
-      float streakMask = step(0.84, edgeStreak) * glitchBurstBand * u_glitchActive;
-      nightshotColor = mix(nightshotColor, vec3(0.75, 1.0, 0.80), streakMask * 0.45);
+      float streakMask = step(0.84, edgeStreak) * glitchBurstBand * max(u_glitchActive, u_staticBurst);
+      vec3 streakTint = u_thermalMode > 0.5 ? vec3(1.0, 0.55, 0.88) : vec3(0.75, 1.0, 0.80);
+      outputColor = mix(outputColor, streakTint, streakMask * 0.45);
     }
 
     vec2 grainGrid = floor(v_texCoord * vec2(360.0, 640.0));
     float grainNoise = hash(grainGrid + fract(u_time * 60.0) * 100.0) - 0.5;
     float grainStrength = u_grain * 0.26;
-    nightshotColor += vec3(grainNoise * 0.35, grainNoise, grainNoise * 0.4) * grainStrength;
+    if (u_thermalMode > 0.5) {
+      outputColor += vec3(grainNoise * 0.9, grainNoise * 0.3, grainNoise * 0.75) * grainStrength;
+    } else {
+      outputColor += vec3(grainNoise * 0.35, grainNoise, grainNoise * 0.4) * grainStrength;
+    }
 
     float scanline = sin(v_texCoord.y * 640.0 * 3.14159) * (0.015 + u_grain * 0.02);
-    nightshotColor -= scanline;
+    outputColor -= scanline;
 
     // Vinheta suave + reflexo curvo sutil do vidro da lente
     float edgeFade = 1.0 - smoothstep(lensRadius * 0.76, lensRadius, r);
-    nightshotColor *= mix(0.48, 1.0, edgeFade);
+    outputColor *= mix(0.48, 1.0, edgeFade);
 
     if (u_fisheye > 0.14) {
       vec2 nDir = normalize(circleCoord + vec2(0.0001));
@@ -241,11 +321,21 @@ const FRAGMENT_SHADER_SOURCE = `
       float rimLine = smoothstep(lensRadius - 0.020, lensRadius - 0.004, r) *
                       (1.0 - smoothstep(lensRadius - 0.004, lensRadius, r));
 
-      vec3 glassTint = mix(vec3(0.70, 0.80, 0.76), vec3(0.24, 0.90, 0.44), u_nightLevel);
+      vec3 glassTint = u_thermalMode > 0.5
+        ? vec3(0.95, 0.32, 0.78)
+        : mix(vec3(0.70, 0.80, 0.76), vec3(0.24, 0.90, 0.44), u_nightLevel);
       float reflection = (glassCurve * angle1 * 0.28 + rimLine * 0.14) * u_fisheye;
-      nightshotColor += glassTint * reflection;
+      outputColor += glassTint * reflection;
     }
 
-    gl_FragColor = vec4(clamp(nightshotColor, 0.0, 1.0), 1.0);
+    // =========================================================
+    // 4. MENSAGEM OSD QUEIMADA NO VÍDEO ("LOW SIGNAL")
+    // =========================================================
+    vec4 osdSample = texture2D(u_osdTex, v_texCoord);
+    if (osdSample.a > 0.01) {
+      outputColor = mix(outputColor, osdSample.rgb, osdSample.a);
+    }
+
+    gl_FragColor = vec4(clamp(outputColor, 0.0, 1.0), 1.0);
   }
 `;

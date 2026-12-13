@@ -319,6 +319,18 @@ input[type="range"]::-moz-range-thumb {
   border-color: #6aff8c;
 }
 
+.mode-btn.mode-err {
+  background: #2f1a10;
+  border-color: #ff9c42;
+  color: #ffc37a;
+}
+
+.mode-btn.mode-trm {
+  background: #2c1028;
+  border-color: #ff4fd8;
+  color: #ff94e8;
+}
+
 .photo-btn {
   flex: 1;
   border-color: #4a6b4a;
