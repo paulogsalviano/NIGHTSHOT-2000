@@ -908,13 +908,10 @@ async function checkCameraAfterMediaOrReturn() {
     return;
   }
   const vTrack = currentStream.getVideoTracks()[0];
-  if (!vTrack || vTrack.readyState === 'ended' || video.paused || video.ended || video.readyState < video.HAVE_CURRENT_DATA) {
+  if (!vTrack || vTrack.readyState === 'ended' || video.paused || video.ended) {
     try {
       await startCamera();
-      startOverlay.style.display = 'none';
-    } catch (e) {
-      showPowerOnRecoveryOverlay();
-    }
+    } catch (e) {}
   }
 }
 
@@ -1120,10 +1117,7 @@ async function ensureVideoPlaying() {
   if (!currentStream) {
     try {
       await startCamera();
-      startOverlay.style.display = 'none';
-    } catch (e) {
-      showPowerOnRecoveryOverlay();
-    }
+    } catch (e) {}
     return;
   }
 
@@ -1131,20 +1125,14 @@ async function ensureVideoPlaying() {
   if (!vTrack || vTrack.readyState === 'ended') {
     try {
       await startCamera();
-      startOverlay.style.display = 'none';
-    } catch (e) {
-      showPowerOnRecoveryOverlay();
-    }
+    } catch (e) {}
     return;
   }
 
-  if (video.paused || video.ended || video.readyState < video.HAVE_CURRENT_DATA) {
+  if (video.paused || video.ended) {
     try {
       await video.play();
-      startOverlay.style.display = 'none';
-    } catch (e) {
-      showPowerOnRecoveryOverlay();
-    }
+    } catch (e) {}
   }
 }
 
@@ -1315,21 +1303,16 @@ let lastFreezeCheckTime = -1;
 let lastFreezeAdvanceMs = 0;
 
 function render(nowMs = performance.now()) {
-  if (startOverlay.style.display === 'none') {
-    const vTrack = currentStream ? currentStream.getVideoTracks()[0] : null;
-    if (!currentStream || !vTrack || vTrack.readyState === 'ended') {
+  if (startOverlay.style.display === 'none' && currentStream) {
+    if (video.paused && !video.ended) {
+      video.play().catch(() => {});
+    }
+    const curTime = video.currentTime;
+    if (curTime !== lastFreezeCheckTime) {
+      lastFreezeCheckTime = curTime;
+      lastFreezeAdvanceMs = nowMs;
+    } else if (lastFreezeAdvanceMs > 0 && (nowMs - lastFreezeAdvanceMs > 3000) && currentMode !== 'err') {
       showPowerOnRecoveryOverlay();
-    } else {
-      if (video.paused && !video.ended) {
-        video.play().catch(() => {});
-      }
-      const curTime = video.currentTime;
-      if (curTime !== lastFreezeCheckTime) {
-        lastFreezeCheckTime = curTime;
-        lastFreezeAdvanceMs = nowMs;
-      } else if (lastFreezeAdvanceMs > 0 && (nowMs - lastFreezeAdvanceMs > 2500) && currentMode !== 'err') {
-        showPowerOnRecoveryOverlay();
-      }
     }
   }
 

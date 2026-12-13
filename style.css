@@ -229,6 +229,15 @@ html, body {
   margin-bottom: 5px;
 }
 
+
+.boot-ver {
+  font-size: 9px;
+  opacity: 0.9;
+  margin-top: -8px;
+  margin-bottom: 10px;
+  letter-spacing: 0.5px;
+}
+
 .boot-sub {
   font-size: 9px;
   opacity: 0.8;
