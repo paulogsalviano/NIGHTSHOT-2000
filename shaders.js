@@ -2,7 +2,7 @@ const VERTEX_SHADER_SOURCE = `
   attribute vec2 a_position;
   attribute vec2 a_texCoord;
   varying vec2 v_texCoord;
-  void renderScenePass() {
+  void main() {
     gl_Position = vec4(a_position, 0.0, 1.0);
     v_texCoord = a_texCoord;
   }
@@ -396,14 +396,11 @@ const FRAGMENT_SHADER_SOURCE = `
       outputColor += glassTint * reflection;
     }
 
-    gl_FragColor = vec4(clamp(outputColor, 0.0, 1.0), 1.0);
-  }
-
-  void main() {
-    renderScenePass();
     vec4 osdSample = texture2D(u_osdTex, v_texCoord);
     if (osdSample.a > 0.01) {
-      gl_FragColor = vec4(mix(gl_FragColor.rgb, osdSample.rgb, osdSample.a), 1.0);
+      outputColor = mix(outputColor, osdSample.rgb, osdSample.a);
     }
+
+    gl_FragColor = vec4(clamp(outputColor, 0.0, 1.0), 1.0);
   }
 `;
