@@ -319,12 +319,6 @@ input[type="range"]::-moz-range-thumb {
   border-color: #6aff8c;
 }
 
-.mode-btn.mode-wiggle {
-  background: #122d26;
-  border-color: #55ffd6;
-  color: #88ffe4;
-}
-
 .photo-btn {
   flex: 1;
   border-color: #4a6b4a;

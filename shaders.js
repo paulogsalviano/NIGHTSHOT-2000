@@ -12,6 +12,10 @@ const FRAGMENT_SHADER_SOURCE = `
   precision highp float;
 
   uniform sampler2D u_image;
+  uniform sampler2D u_ghost1;      // Frame anterior recente (filme queimado / step ghost)
+  uniform sampler2D u_ghost2;      // Frame anterior mais antigo (filme queimado / step ghost)
+  uniform float u_ghostMix1;     // Peso do frame fantasma 1 (0.0 a 1.0)
+  uniform float u_ghostMix2;     // Peso do frame fantasma 2 (0.0 a 1.0)
   uniform vec2 u_resolution;     // Resolução vertical do canvas (ex: 720x1280)
   uniform vec2 u_videoRes;       // Resolução real do sensor da câmera
   uniform float u_time;          // Tempo contínuo
@@ -140,7 +144,28 @@ const FRAGMENT_SHADER_SOURCE = `
     vec2 sampleUV = getAspectCorrectedUV(shiftedUV);
     vec2 clampedUV = clamp(sampleUV, 0.003, 0.997);
 
-    vec3 baseSample = texture2D(u_image, clampedUV).rgb * frameFlicker;
+    // Aberração cromática aplicada SOMENTE nas listras ativas do glitch
+    vec3 baseSample;
+    if (glitchBurstBand > 0.01 && u_glitchActive > 0.001) {
+      float caSpread = (0.005 + 0.014 * u_glitchActive) * glitchBurstBand;
+      vec2 caDir = vec2(caSpread, caSpread * 0.25);
+      float rCh = texture2D(u_image, clamp(sampleUV + caDir, 0.003, 0.997)).r;
+      float gCh = texture2D(u_image, clampedUV).g;
+      float bCh = texture2D(u_image, clamp(sampleUV - caDir, 0.003, 0.997)).b;
+      baseSample = vec3(rCh, gCh, bCh) * frameFlicker;
+    } else {
+      baseSample = texture2D(u_image, clampedUV).rgb * frameFlicker;
+    }
+
+    // Quadros fantasmas de frames anteriores (estilo filme queimado no modo STEP)
+    if (u_ghostMix1 > 0.001) {
+      vec3 g1 = texture2D(u_ghost1, v_texCoord).rgb;
+      baseSample = max(baseSample * 0.92, g1 * u_ghostMix1) + g1 * (u_ghostMix1 * 0.35);
+    }
+    if (u_ghostMix2 > 0.001) {
+      vec3 g2 = texture2D(u_ghost2, v_texCoord).rgb;
+      baseSample = max(baseSample, g2 * u_ghostMix2) + g2 * (u_ghostMix2 * 0.25);
+    }
 
     // =========================================================
     // 2. CCD BLOOM ANALÓGICO (Estouro de luzes e halo analógico visível)

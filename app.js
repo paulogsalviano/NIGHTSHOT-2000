@@ -62,10 +62,15 @@ let renderLoopRunning = false;
 let wakeLock = null;
 let sharedAudioCtx = null;
 
-// Modos de captura: 'std' | 'step' | 'wiggle'
-const CAPTURE_MODES = ['std', 'step', 'wiggle'];
-let isWiggleCapturing = false;
+// Modos de captura: 'std' | 'step'
+const CAPTURE_MODES = ['std', 'step'];
 let lastStepDrawMs = 0;
+
+// Buffer de quadros fantasmas para o modo STEP (filme queimado)
+const ghostSnapCanvas = document.createElement('canvas');
+const ghostSnapCtx = ghostSnapCanvas.getContext('2d', { willReadFrequently: true });
+let hasGhost1 = false;
+let hasGhost2 = false;
 
 // Armazenamento de mídias capturadas na sessão
 const capturedItems = []; // { id, type, filename, blob, url, dateStr, timeStr, sizeStr }
@@ -99,6 +104,7 @@ function loadSavedSettings() {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw);
+    const modeVal = parsed.captureMode === 'step' ? 'step' : 'std';
     return {
       nightLevel: typeof parsed.nightLevel === 'number' ? parsed.nightLevel : DEFAULT_SETTINGS.nightLevel,
       grain: typeof parsed.grain === 'number' ? parsed.grain : DEFAULT_SETTINGS.grain,
@@ -107,7 +113,7 @@ function loadSavedSettings() {
       fisheye: typeof parsed.fisheye === 'number' ? parsed.fisheye : DEFAULT_SETTINGS.fisheye,
       zoom: typeof parsed.zoom === 'number' ? Math.min(8.0, Math.max(1.0, parsed.zoom)) : DEFAULT_SETTINGS.zoom,
       resKey: parsed.resKey && RESOLUTIONS[parsed.resKey] ? parsed.resKey : DEFAULT_SETTINGS.resKey,
-      captureMode: CAPTURE_MODES.includes(parsed.captureMode) ? parsed.captureMode : DEFAULT_SETTINGS.captureMode
+      captureMode: modeVal
     };
   } catch (e) {
     return { ...DEFAULT_SETTINGS };
@@ -143,23 +149,30 @@ const params = {
   mirror: 0.0
 };
 
+function resetGhostFrames() {
+  hasGhost1 = false;
+  hasGhost2 = false;
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, ghostTex1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]));
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, ghostTex2);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]));
+  gl.activeTexture(gl.TEXTURE0);
+}
+
 function updateModeUI() {
-  btnMode.classList.remove('mode-step', 'mode-wiggle');
+  btnMode.classList.remove('mode-step');
   if (currentMode === 'step') {
     btnMode.textContent = 'MODE: STEP';
     btnMode.classList.add('mode-step');
     hudIrTag.textContent = 'STEP-PRINT [12F]';
-    btnPhoto.textContent = '[◎] PHOTO';
-  } else if (currentMode === 'wiggle') {
-    btnMode.textContent = 'MODE: 3D';
-    btnMode.classList.add('mode-wiggle');
-    hudIrTag.textContent = 'WIGGLE 3D [NISHIKA]';
-    btnPhoto.textContent = isWiggleCapturing ? '[3D] CAP...' : '[3D] WIGGLE';
   } else {
     btnMode.textContent = 'MODE: STD';
     hudIrTag.textContent = 'NIGHTSHOT [IR]';
-    btnPhoto.textContent = '[◎] PHOTO';
+    resetGhostFrames();
   }
+  btnPhoto.textContent = '[◎] PHOTO';
 }
 
 function syncControlsFromParams() {
@@ -184,8 +197,6 @@ function syncControlsFromParams() {
   hudBloomVal.textContent = `BLM:${params.bloom.toFixed(2)}`;
   updateModeUI();
 }
-
-syncControlsFromParams();
 
 // ==========================================
 // 2. MOTOR DE GLITCH ALEATÓRIO INTERMITENTE
@@ -463,13 +474,34 @@ const texLoc = gl.getAttribLocation(program, 'a_texCoord');
 gl.enableVertexAttribArray(texLoc);
 gl.vertexAttribPointer(texLoc, 2, gl.FLOAT, false, 0, 0);
 
+function createGhostTexture(unitEnum) {
+  const tex = gl.createTexture();
+  gl.activeTexture(unitEnum);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]));
+  return tex;
+}
+
+const ghostTex1 = createGhostTexture(gl.TEXTURE1);
+const ghostTex2 = createGhostTexture(gl.TEXTURE2);
+
 const texture = gl.createTexture();
+gl.activeTexture(gl.TEXTURE0);
 gl.bindTexture(gl.TEXTURE_2D, texture);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
+const uImage = gl.getUniformLocation(program, 'u_image');
+const uGhost1 = gl.getUniformLocation(program, 'u_ghost1');
+const uGhost2 = gl.getUniformLocation(program, 'u_ghost2');
+const uGhostMix1 = gl.getUniformLocation(program, 'u_ghostMix1');
+const uGhostMix2 = gl.getUniformLocation(program, 'u_ghostMix2');
 const uResolution = gl.getUniformLocation(program, 'u_resolution');
 const uVideoRes = gl.getUniformLocation(program, 'u_videoRes');
 const uTime = gl.getUniformLocation(program, 'u_time');
@@ -481,6 +513,12 @@ const uBloom = gl.getUniformLocation(program, 'u_bloom');
 const uGlitchActive = gl.getUniformLocation(program, 'u_glitchActive');
 const uGlitchSeed = gl.getUniformLocation(program, 'u_glitchSeed');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
+
+gl.uniform1i(uImage, 0);
+gl.uniform1i(uGhost1, 1);
+gl.uniform1i(uGhost2, 2);
+
+syncControlsFromParams();
 
 // ==========================================
 // 7. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
@@ -539,6 +577,9 @@ async function startCamera() {
   const target = RESOLUTIONS[currentResKey];
   canvas.width = target.width;
   canvas.height = target.height;
+  ghostSnapCanvas.width = Math.max(180, Math.round(target.width * 0.5));
+  ghostSnapCanvas.height = Math.max(320, Math.round(target.height * 0.5));
+  resetGhostFrames();
   hudResLabel.textContent = `${target.label} 9:16`;
 
   const constraints = {
@@ -580,10 +621,33 @@ async function startCamera() {
   updateFlashUI(true);
 }
 
+function pushGhostFrameFromCanvas() {
+  if (!ghostSnapCtx || canvas.width === 0 || canvas.height === 0) return;
+  ghostSnapCtx.drawImage(canvas, 0, 0, ghostSnapCanvas.width, ghostSnapCanvas.height);
+
+  if (hasGhost1) {
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, ghostTex2);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ghostSnapCanvas);
+    hasGhost2 = true;
+  }
+
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, ghostTex1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ghostSnapCanvas);
+  hasGhost1 = true;
+
+  gl.activeTexture(gl.TEXTURE0);
+}
+
 function drawFrame(nowMs = performance.now()) {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
     const activeGlitch = updateGlitchState(nowMs);
+    const isStep = currentMode === 'step';
+    const mix1 = isStep && hasGhost1 ? 0.34 : 0.0;
+    const mix2 = isStep && hasGhost2 ? 0.18 : 0.0;
 
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
 
@@ -599,8 +663,14 @@ function drawFrame(nowMs = performance.now()) {
     gl.uniform1f(uGlitchActive, activeGlitch);
     gl.uniform1f(uGlitchSeed, glitchState.seed);
     gl.uniform1f(uMirror, params.mirror);
+    gl.uniform1f(uGhostMix1, mix1);
+    gl.uniform1f(uGhostMix2, mix2);
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    if (isStep) {
+      pushGhostFrameFromCanvas();
+    }
   }
 }
 
@@ -640,7 +710,7 @@ function updateTimecode(nowMs = performance.now()) {
   }
 }
 
-function playShutterSound(freqStart = 950, freqEnd = 180) {
+function playShutterSound() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
@@ -653,8 +723,8 @@ function playShutterSound(freqStart = 950, freqEnd = 180) {
     const osc = sharedAudioCtx.createOscillator();
     const gain = sharedAudioCtx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freqStart, sharedAudioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(freqEnd, sharedAudioCtx.currentTime + 0.06);
+    osc.frequency.setValueAtTime(950, sharedAudioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(180, sharedAudioCtx.currentTime + 0.06);
     gain.gain.setValueAtTime(0.16, sharedAudioCtx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, sharedAudioCtx.currentTime + 0.07);
     osc.connect(gain);
@@ -664,20 +734,17 @@ function playShutterSound(freqStart = 950, freqEnd = 180) {
   } catch (e) {}
 }
 
-function triggerFlashPulse(durationMs = 110) {
-  shutterFlash.classList.add('active');
-  setTimeout(() => shutterFlash.classList.remove('active'), durationMs);
-}
-
 // ==========================================
-// 8. CAPTURA DE FOTO, WIGGLE 3D E VÍDEO
+// 8. CAPTURA DE FOTO E VÍDEO
 // ==========================================
 function capturePhoto() {
   if (video.readyState < video.HAVE_CURRENT_DATA) return;
 
   drawFrame(performance.now());
   playShutterSound();
-  triggerFlashPulse(140);
+
+  shutterFlash.classList.add('active');
+  setTimeout(() => shutterFlash.classList.remove('active'), 140);
 
   const target = RESOLUTIONS[currentResKey];
 
@@ -687,126 +754,6 @@ function capturePhoto() {
     addCapturedMedia('photo', blob, filename);
     await ensureVideoPlaying();
   }, 'image/jpeg', 0.94);
-}
-
-function waitMs(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-async function captureWiggle3D() {
-  if (isWiggleCapturing || isRecording || video.readyState < video.HAVE_CURRENT_DATA) return;
-  isWiggleCapturing = true;
-  updateModeUI();
-
-  const target = RESOLUTIONS[currentResKey];
-  const frameCount = 4;
-  const intervalMs = 200;
-  const capturedCanvases = [];
-
-  try {
-    for (let i = 0; i < frameCount; i++) {
-      drawFrame(performance.now());
-      playShutterSound(780 + i * 95, 240);
-      triggerFlashPulse(75);
-
-      const snap = document.createElement('canvas');
-      snap.width = canvas.width;
-      snap.height = canvas.height;
-      const sCtx = snap.getContext('2d');
-      sCtx.drawImage(canvas, 0, 0);
-      capturedCanvases.push(snap);
-
-      if (i < frameCount - 1) {
-        await waitMs(intervalMs);
-      }
-    }
-
-    // Sequência vai-e-vem (Nishika / Nimslo wigglegram) repetida 3 vezes
-    const baseLoop = [0, 1, 2, 3, 2, 1];
-    const sequence = [];
-    for (let cycle = 0; cycle < 3; cycle++) {
-      for (let k = 0; k < baseLoop.length; k++) {
-        sequence.push(baseLoop[k]);
-      }
-    }
-
-    const mimeTypes = [
-      'video/mp4;codecs=avc1,mp4a.40.2',
-      'video/mp4',
-      'video/webm;codecs=vp9',
-      'video/webm'
-    ];
-    const selectedMime = mimeTypes.find(type => MediaRecorder.isTypeSupported(type)) || '';
-    const stream = canvas.captureStream(18);
-    const chunks = [];
-
-    const recorder = new MediaRecorder(stream, selectedMime ? {
-      mimeType: selectedMime,
-      videoBitsPerSecond: target.bitrate
-    } : {});
-
-    const glCtx = canvas.getContext('2d') || null;
-    const stopPromise = new Promise((resolve) => {
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-      recorder.onstop = () => {
-        stream.getVideoTracks().forEach(t => t.stop());
-        resolve();
-      };
-    });
-
-    recorder.start();
-
-    // Reproduz cada frame da sequência enviando ao stream
-    const temp2d = document.createElement('canvas');
-    temp2d.width = canvas.width;
-    temp2d.height = canvas.height;
-    const ctx2d = temp2d.getContext('2d');
-
-    for (let idx = 0; idx < sequence.length; idx++) {
-      const frameIdx = sequence[idx];
-      ctx2d.clearRect(0, 0, temp2d.width, temp2d.height);
-      ctx2d.drawImage(capturedCanvases[frameIdx], 0, 0);
-
-      // Re-injeta no WebGL canvas via textura temporária para manter o stream unificado
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, temp2d);
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.uniform2f(uResolution, canvas.width, canvas.height);
-      gl.uniform2f(uVideoRes, temp2d.width, temp2d.height);
-      gl.uniform1f(uFisheye, 0.0);
-      gl.uniform1f(uZoom, 1.0);
-      gl.uniform1f(uGrain, 0.0);
-      gl.uniform1f(uNightLevel, 0.0);
-      gl.uniform1f(uBloom, 0.0);
-      gl.uniform1f(uGlitchActive, 0.0);
-      gl.uniform1f(uMirror, 0.0);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
-
-      await waitMs(75);
-    }
-
-    recorder.stop();
-    await stopPromise;
-
-    const ext = selectedMime.includes('mp4') ? 'mp4' : 'webm';
-    const blob = new Blob(chunks, { type: selectedMime || 'video/mp4' });
-    const filename = `NIGHTSHOT_2000_WIGGLE3D_${target.label}_${Date.now()}.${ext}`;
-    addCapturedMedia('video', blob, filename);
-  } finally {
-    isWiggleCapturing = false;
-    updateModeUI();
-    await ensureVideoPlaying();
-  }
-}
-
-function handlePhotoAction() {
-  if (currentMode === 'wiggle') {
-    captureWiggle3D();
-  } else {
-    capturePhoto();
-  }
 }
 
 function toggleRecording() {
@@ -913,14 +860,14 @@ btnFlip.addEventListener('click', async () => {
 });
 
 btnMode.addEventListener('click', () => {
-  if (isRecording || isWiggleCapturing) return;
+  if (isRecording) return;
   const idx = CAPTURE_MODES.indexOf(currentMode);
   currentMode = CAPTURE_MODES[(idx + 1) % CAPTURE_MODES.length];
   saveSettings();
   updateModeUI();
 });
 
-btnPhoto.addEventListener('click', handlePhotoAction);
+btnPhoto.addEventListener('click', capturePhoto);
 btnRec.addEventListener('click', toggleRecording);
 btnSaveOpen.addEventListener('click', openMediaModal);
 btnCloseModal.addEventListener('click', closeMediaModal);
