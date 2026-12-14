@@ -398,6 +398,12 @@ input[type="range"]::-moz-range-thumb {
   color: #ff94e8;
 }
 
+.mode-btn.mode-trk {
+  background: #0f2c27;
+  border-color: #3affc4;
+  color: #8cffdd;
+}
+
 .photo-btn {
   flex: 1;
   border-color: #4a6b4a;

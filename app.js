@@ -142,7 +142,7 @@ let activePreviewId = null;
 // 'step' -> Step-Printing 12 FPS + Quadros Fantasmas
 // 'err'  -> Jitter (0.1s a 4s) com looping ping-pong + bad tracking + CRT scanlines; e NO SIGNAL (0.1s a 4s) com queda brusca de frames; além do HUD burn-in piscando + aviso "error" vermelho discreto
 // 'trm'  -> Visão Térmica Roxo / Rosa / Vermelho
-const CAPTURE_MODES = ['std', 'step', 'err', 'trm'];
+const CAPTURE_MODES = ['std', 'step', 'err', 'trm', 'trk'];
 let lastStepDrawMs = 0;
 let lastErrFrameDropMs = 0;
 
@@ -504,7 +504,7 @@ function updateOrientationUI() {
 }
 
 function updateModeUI() {
-  btnMode.classList.remove('mode-step', 'mode-err', 'mode-trm');
+  btnMode.classList.remove('mode-step', 'mode-err', 'mode-trm', 'mode-trk');
   if (currentMode === 'step') {
     btnMode.textContent = 'MODE: STEP';
     btnMode.classList.add('mode-step');
@@ -522,6 +522,16 @@ function updateModeUI() {
     hudIrTag.textContent = 'THERMAL [IR-PRV]';
     resetGhostFrames();
     clearOsdTexture();
+  } else if (currentMode === 'trk') {
+    btnMode.textContent = 'MODE: TRK';
+    btnMode.classList.add('mode-trk');
+    hudIrTag.textContent = 'HUMAN-TRK [AI]';
+    resetGhostFrames();
+    lastOsdSignature = 'trk_active';
+    if (window.HumanTracker) {
+      window.HumanTracker.reset();
+      window.HumanTracker.warmup();
+    }
   } else {
     btnMode.textContent = 'MODE: STD';
     hudIrTag.textContent = 'NIGHTSHOT [IR]';
@@ -608,7 +618,9 @@ function updateErrDirector(nowMs) {
       errDirector.activeEffect = null;
       errDirector.intensity = 0.0;
     }
-    clearOsdTexture();
+    if (currentMode !== 'trk') {
+      clearOsdTexture();
+    }
     return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
   }
 
@@ -1427,6 +1439,10 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
     const activeGlitch = updateGlitchState(nowMs);
     const errState = updateErrDirector(nowMs);
+    if (currentMode === 'trk' && window.HumanTracker) {
+      lastOsdSignature = 'trk_active';
+      window.HumanTracker.updateAndRender(video, osdCanvas, osdCtx, uploadOsdCanvas, nowMs, params, isLandscapeHud);
+    }
     const isStep = currentMode === 'step';
     const isJitterLoop = currentMode === 'err' && errState.jitter > 0.001;
     const isThermal = currentMode === 'trm' ? 1.0 : 0.0;
