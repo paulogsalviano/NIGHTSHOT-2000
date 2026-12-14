@@ -32,6 +32,8 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_thermalMode;   // 1.0 = Visão Térmica Roxo / Rosa / Vermelho, 0.0 = NightShot
   uniform float u_mirror;        // 1.0 = câmera frontal, 0.0 = traseira
   uniform float u_effectOrient;  // 0.0 = vertical (9:16), 1.0 = horizontal (16:9)
+  uniform float u_torchActive;   // 1.0 quando a lanterna/IR real ligou
+  uniform float u_irSweep;       // 0.0 -> 1.0 varredura CRT momentânea ao ligar IR
 
   varying vec2 v_texCoord;
 
@@ -292,6 +294,24 @@ const FRAGMENT_SHADER_SOURCE = `
 
     vec3 outputColor;
 
+    // Simulação ótica de emissor IR de Handycam (somente quando a lanterna real está ligada)
+    float irBeamMask = 0.0;
+    if (u_torchActive > 0.5) {
+      vec2 irCenter = vec2(0.0, 0.0);
+      float irDist = length(vec2(centered.x * 1.08, centered.y / max(aspect, 0.5) * 0.92) - irCenter);
+      irBeamMask = exp(-pow(irDist / 0.58, 2.0));
+      float hotSpot = exp(-pow(irDist / 0.24, 2.0));
+
+      // Realce especular característico de IR em superfícies claras e pele
+      float specRefl = smoothstep(0.32, 0.88, max(max(rawRGB.r, rawRGB.g), rawRGB.b));
+      float irBoost = 1.0 + irBeamMask * 0.42 + hotSpot * 0.22 + specRefl * irBeamMask * 0.35;
+
+      // Bordas caem mais rápido fora do cone do LED IR
+      float edgeDrop = mix(0.74, 1.08, irBeamMask);
+      lumVec = clamp(lumVec * irBoost * edgeDrop, 0.0, 1.0);
+      rawRGB = clamp(rawRGB * irBoost * edgeDrop, 0.0, 1.0);
+    }
+
     if (u_thermalMode > 0.5) {
       // Modo Visão Térmica Roxo / Rosa / Vermelho
       float heat = dot(rawRGB, vec3(0.34, 0.52, 0.14));
@@ -311,10 +331,17 @@ const FRAGMENT_SHADER_SOURCE = `
       greenPhosphor.g = lumVec.g * 1.14;
       greenPhosphor.b = lumVec.b * 0.14 + (lumVec.b - lumVec.g) * 0.50;
 
-      outputColor = mix(neutralIR, greenPhosphor, u_nightLevel);
+      float effectiveNight = u_torchActive > 0.5 ? max(u_nightLevel, 0.78) : u_nightLevel;
+      outputColor = mix(neutralIR, greenPhosphor, effectiveNight);
+
+      if (u_torchActive > 0.5) {
+        // Brilho pálido esverdeado no centro do feixe IR
+        float centerGlow = irBeamMask * smoothstep(0.45, 0.95, lumVec.g);
+        outputColor += vec3(0.08, 0.24, 0.10) * centerGlow;
+      }
 
       float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.5, 0.0, 1.0);
-      vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
+      vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), effectiveNight);
       outputColor = mix(outputColor, blownHighlight, bloomCore * 0.82);
     }
 
@@ -360,7 +387,8 @@ const FRAGMENT_SHADER_SOURCE = `
 
     vec2 grainGrid = floor(screenFxUV * vec2(360.0, 640.0));
     float grainNoise = hash(grainGrid + fract(u_time * 60.0) * 100.0) - 0.5;
-    float grainStrength = u_grain * 0.26;
+    float irGrainAtten = u_torchActive > 0.5 ? mix(1.12, 0.58, irBeamMask) : 1.0;
+    float grainStrength = u_grain * 0.26 * irGrainAtten;
     if (u_thermalMode > 0.5) {
       outputColor += vec3(grainNoise * 0.9, grainNoise * 0.3, grainNoise * 0.75) * grainStrength;
     } else {
@@ -372,6 +400,24 @@ const FRAGMENT_SHADER_SOURCE = `
     float scanlineWave = 0.5 + 0.5 * sin(screenFxUV.y * 320.0 * 3.14159 + u_jitterAmount * u_time * 18.0);
     float scanline = (1.0 - scanlineWave) * (0.015 + u_grain * 0.02 + crtBoost);
     outputColor -= scanline;
+
+    // Varredura CRT momentânea atravessando a tela inteira somente ao ligar o IR
+    if (u_irSweep > 0.001 && u_irSweep < 0.999) {
+      float sweepPos = 1.0 - u_irSweep;
+      float distSweep = abs(screenFxUV.y - sweepPos);
+      float mainBeam = exp(-pow(distSweep / 0.055, 2.0));
+      float trailBeam = smoothstep(0.24, 0.0, screenFxUV.y - sweepPos) * step(sweepPos, screenFxUV.y);
+      float crtRaster = 0.5 + 0.5 * sin(screenFxUV.y * 420.0 * 3.14159);
+      float envelope = sin(u_irSweep * 3.14159);
+
+      vec3 sweepTint = u_thermalMode > 0.5
+        ? vec3(1.0, 0.55, 0.90)
+        : vec3(0.62, 1.0, 0.72);
+
+      float sweepStrength = (mainBeam * 0.78 + trailBeam * 0.32 * crtRaster) * envelope;
+      outputColor += sweepTint * sweepStrength;
+      outputColor -= (1.0 - crtRaster) * 0.16 * envelope;
+    }
 
     // Vinheta suave + reflexo curvo sutil do vidro da lente
     float edgeFade = 1.0 - smoothstep(lensRadius * 0.76, lensRadius, r);
