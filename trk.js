@@ -1,32 +1,25 @@
 // ==========================================
-// MÓDULO DE RECONHECIMENTO E TRACKING HUMANO LEVE (MODE: TRK)
+// MÓDULO DE RECONHECIMENTO E TRACKING FACIAL / BUSTO (MODE: TRK)
 // ==========================================
 (function initHumanTrackerModule() {
   const trackerState = {
-    engine: 'human-vision', // 'mediapipe' | 'native-face' | 'human-vision'
+    engine: 'face-only', // 'mediapipe-face' | 'native-face' | 'face-only'
     detector: null,
     initStarted: false,
     lastInferMs: 0,
-    inferIntervalMs: 55,
+    inferIntervalMs: 50,
     isInferring: false,
     lastHudDrawMs: 0,
     hudDrawIntervalMs: 28,
     tracks: [],
     nextTrackId: 1,
-    prevGray: null,
-    scanCanvas: document.createElement('canvas'),
-    scanCtx: null,
-    skinCanvas: document.createElement('canvas'),
-    skinCtx: null
+    faceCanvas: document.createElement('canvas'),
+    faceCtx: null
   };
 
-  trackerState.scanCanvas.width = 112;
-  trackerState.scanCanvas.height = 168;
-  trackerState.scanCtx = trackerState.scanCanvas.getContext('2d', { willReadFrequently: true });
-
-  trackerState.skinCanvas.width = 112;
-  trackerState.skinCanvas.height = 140;
-  trackerState.skinCtx = trackerState.skinCanvas.getContext('2d', { willReadFrequently: true });
+  trackerState.faceCanvas.width = 120;
+  trackerState.faceCanvas.height = 160;
+  trackerState.faceCtx = trackerState.faceCanvas.getContext('2d', { willReadFrequently: true });
 
   function loadScriptAsync(src) {
     return new Promise((resolve, reject) => {
@@ -68,52 +61,29 @@
         const mpUrl = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.js';
         await loadScriptAsync(mpUrl);
         const visionNS = window.vision || window.mpVision || self;
-        if (!visionNS || !visionNS.FilesetResolver || !visionNS.ObjectDetector) return;
+        if (!visionNS || !visionNS.FilesetResolver || !visionNS.FaceDetector) return;
         const fileset = await visionNS.FilesetResolver.forVisionTasks(
           'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
         );
-        const det = await visionNS.ObjectDetector.createFromOptions(fileset, {
+        const det = await visionNS.FaceDetector.createFromOptions(fileset, {
           baseOptions: {
-            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite',
+            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite',
             delegate: 'GPU'
           },
-          scoreThreshold: 0.45,
-          maxResults: 4,
-          categoryAllowlist: ['person'],
+          minDetectionConfidence: 0.50,
           runningMode: 'VIDEO'
         });
         trackerState.detector = det;
-        trackerState.engine = 'mediapipe';
+        trackerState.engine = 'mediapipe-face';
       } catch (e) {}
-    }, 350);
-  }
-
-  function cropToUpperChest(nx, ny, nw, nh) {
-    const aspect = nh / Math.max(0.01, nw);
-    if (aspect > 1.45) {
-      const chestH = nh * 0.42;
-      const chestW = Math.min(1.0 - nx, nw * 0.92);
-      const chestX = nx + (nw - chestW) * 0.5;
-      return {
-        nx: Math.max(0, chestX),
-        ny: Math.max(0, ny),
-        nw: Math.min(1.0, chestW),
-        nh: Math.min(1.0 - ny, chestH)
-      };
-    }
-    return {
-      nx: Math.max(0, nx),
-      ny: Math.max(0, ny),
-      nw: Math.min(1.0 - nx, nw),
-      nh: Math.min(1.0 - ny, nh * 0.85)
-    };
+    }, 300);
   }
 
   function expandFaceToUpperChest(nx, ny, nw, nh) {
-    const newW = Math.min(1.0, nw * 2.15);
-    const newH = Math.min(1.0, nh * 2.35);
+    const newW = Math.min(1.0, nw * 2.10);
+    const newH = Math.min(1.0, nh * 2.25);
     const cx = nx + nw * 0.5;
-    const topY = Math.max(0, ny - nh * 0.28);
+    const topY = Math.max(0, ny - nh * 0.25);
     const leftX = Math.max(0, cx - newW * 0.5);
     return {
       nx: leftX,
@@ -138,172 +108,105 @@
     };
   }
 
-  // Combina tons de pele (diversos tons, iluminação variada) + contornos/busto humano
-  function detectHumanBalancedFallback(videoEl) {
-    const w = trackerState.skinCanvas.width;
-    const h = trackerState.skinCanvas.height;
-    const ctx = trackerState.skinCtx;
+  function detectFaceStructureFallback(videoEl) {
+    const w = trackerState.faceCanvas.width;
+    const h = trackerState.faceCanvas.height;
+    const ctx = trackerState.faceCtx;
     ctx.drawImage(videoEl, 0, 0, w, h);
     const data = ctx.getImageData(0, 0, w, h).data;
 
-    const cols = 16;
-    const rows = 16;
-    const cellW = w / cols;
-    const cellH = h / rows;
-    const cellHits = new Uint16Array(cols * rows);
+    const lum = new Float32Array(w * h);
+    const skin = new Uint8Array(w * h);
 
-    for (let y = 2; y < h - 2; y++) {
-      for (let x = 2; x < w - 2; x++) {
-        const idx = (y * w + x) * 4;
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      lum[p] = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
 
-        // Faixa ampla o suficiente para peles claras, pardas, negras e diferentes iluminações,
-        // mas ainda filtrando cinzas neutros, azuis e verdes
-        const maxC = Math.max(r, g, b);
-        const minC = Math.min(r, g, b);
-        const rg = r - g;
-        const rb = r - b;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const rg = r - g;
+      const rb = r - b;
 
-        const isHumanTone =
-          r > 42 && g > 24 && b > 14 &&
-          (maxC - minC) > 8 &&
-          rg >= 3 && rg <= 95 &&
-          rb >= 12 && rb <= 150 &&
-          r >= g * 0.95 && g >= b * 0.72;
-
-        if (isHumanTone) {
-          const cx = Math.min(cols - 1, Math.floor(x / cellW));
-          const cy = Math.min(rows - 1, Math.floor(y / cellH));
-          cellHits[cy * cols + cx]++;
-        }
+      if (
+        r > 48 && g > 28 && b > 16 &&
+        (maxC - minC) > 10 &&
+        rg >= 4 && rg <= 90 &&
+        rb >= 14 && rb <= 145 &&
+        r >= g * 0.96 && g >= b * 0.75
+      ) {
+        skin[p] = 1;
       }
     }
 
-    const minHitsPerCell = Math.max(5, Math.floor((cellW * cellH) * 0.14));
-    const activeCells = [];
+    const candidates = [];
+    for (let winW = 24; winW <= 76; winW += 8) {
+      const winH = Math.round(winW * 1.18);
+      if (winH > h - 8) continue;
 
-    for (let cy = 0; cy < rows; cy++) {
-      for (let cx = 0; cx < cols; cx++) {
-        if (cellHits[cy * cols + cx] >= minHitsPerCell) {
-          let neighbors = 0;
-          for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
-              if (dx === 0 && dy === 0) continue;
-              const nx = cx + dx;
-              const ny = cy + dy;
-              if (nx >= 0 && nx < cols && ny >= 0 && ny < rows) {
-                if (cellHits[ny * cols + nx] >= minHitsPerCell) neighbors++;
-              }
+      for (let y = 4; y < h - winH - 4; y += 6) {
+        for (let x = 4; x < w - winW - 4; x += 6) {
+          let skinCount = 0;
+          const totalArea = winW * winH;
+
+          for (let py = y; py < y + winH; py += 2) {
+            for (let px = x; px < x + winW; px += 2) {
+              if (skin[py * w + px]) skinCount++;
             }
           }
-          if (neighbors >= 2) {
-            activeCells.push({ cx, cy, hits: cellHits[cy * cols + cx] });
+
+          const skinRatio = skinCount / (totalArea * 0.25);
+          if (skinRatio < 0.26 || skinRatio > 0.92) continue;
+
+          const halfW = Math.floor(winW * 0.5);
+          const eyeY1 = y + Math.floor(winH * 0.24);
+          const eyeY2 = y + Math.floor(winH * 0.44);
+
+          let leftDark = 0, rightDark = 0, samples = 0;
+          for (let py = eyeY1; py < eyeY2; py += 2) {
+            for (let dx = 2; dx < halfW - 2; dx += 2) {
+              const lLum = lum[py * w + (x + dx)];
+              const rLum = lum[py * w + (x + winW - 1 - dx)];
+              if (lLum < 0.42) leftDark++;
+              if (rLum < 0.42) rightDark++;
+              samples++;
+            }
           }
+
+          if (samples < 6 || leftDark < 2 || rightDark < 2) continue;
+          const symDiff = Math.abs(leftDark - rightDark) / Math.max(1, Math.max(leftDark, rightDark));
+          if (symDiff > 0.65) continue;
+
+          const mouthY1 = y + Math.floor(winH * 0.58);
+          const mouthY2 = y + Math.floor(winH * 0.84);
+          let mouthContrast = 0;
+          for (let py = mouthY1; py < mouthY2; py += 2) {
+            const cLum = lum[py * w + (x + halfW)];
+            const sLum = lum[py * w + (x + Math.floor(winW * 0.22))];
+            if (Math.abs(cLum - sLum) > 0.06) mouthContrast++;
+          }
+          if (mouthContrast < 2) continue;
+
+          const score = Math.min(0.91, 0.58 + skinRatio * 0.22 + (1 - symDiff) * 0.14);
+          candidates.push({
+            nx: x / w,
+            ny: y / h,
+            nw: winW / w,
+            nh: winH / h,
+            score
+          });
         }
       }
     }
 
-    // Se houver cluster humano claro, usa ele com estabilização
-    if (activeCells.length >= 4) {
-      let minCx = cols, maxCx = -1, minCy = rows, maxCy = -1;
-      let sumX = 0, sumY = 0, wSum = 0;
-
-      for (let i = 0; i < activeCells.length; i++) {
-        const c = activeCells[i];
-        if (c.cx < minCx) minCx = c.cx;
-        if (c.cx > maxCx) maxCx = c.cx;
-        if (c.cy < minCy) minCy = c.cy;
-        if (c.cy > maxCy) maxCy = c.cy;
-        sumX += (c.cx + 0.5) * c.hits;
-        sumY += (c.cy + 0.5) * c.hits;
-        wSum += c.hits;
-      }
-
-      const spanCols = maxCx - minCx + 1;
-      const spanRows = maxCy - minCy + 1;
-      if (spanCols >= 2 && spanRows >= 2 && spanCols <= 15 && spanRows <= 15) {
-        const aspect = spanRows / Math.max(1, spanCols);
-        if (aspect >= 0.42 && aspect <= 2.6) {
-          const qCx = Math.round((sumX / Math.max(1, wSum)) * 2) / 2;
-          const qCols = Math.max(2, Math.round(spanCols / 2) * 2);
-          const qRows = Math.max(2, Math.round(spanRows / 2) * 2);
-          const qTop = Math.max(0, Math.round(minCy / 2) * 2);
-
-          const boxW = Math.min(0.72, Math.max(0.15, (qCols / cols) * 1.45));
-          const boxH = Math.min(0.58, Math.max(0.15, (qRows / rows) * 1.35));
-          const nx = Math.max(0.02, Math.min(0.98 - boxW, (qCx / cols) - boxW * 0.5));
-          const ny = Math.max(0.02, Math.min(0.98 - boxH, (qTop / rows) - boxH * 0.10));
-          const score = Math.min(0.92, 0.62 + (activeCells.length / 28) * 0.30);
-          return [{ nx, ny, nw: boxW, nh: boxH, score }];
-        }
-      }
-    }
-
-    // Fallback secundário para pessoa de costas / rosto coberto / baixa luz usando silhueta/contorno em movimento
-    const sw = trackerState.scanCanvas.width;
-    const sh = trackerState.scanCanvas.height;
-    const sCtx = trackerState.scanCtx;
-    sCtx.drawImage(videoEl, 0, 0, sw, sh);
-    const sData = sCtx.getImageData(0, 0, sw, sh).data;
-    const gray = new Float32Array(sw * sh);
-    for (let i = 0, p = 0; i < sData.length; i += 4, p++) {
-      gray[p] = (sData[i] * 0.299 + sData[i + 1] * 0.587 + sData[i + 2] * 0.114) / 255;
-    }
-
-    if (!trackerState.prevGray) {
-      trackerState.prevGray = gray;
+    if (candidates.length === 0) {
       return [];
     }
 
-    const prev = trackerState.prevGray;
-    const maxY = Math.floor(sh * 0.80);
-    let sumMX = 0, sumMY = 0, mWeight = 0;
-    let mMinX = sw, mMaxX = 0, mMinY = maxY, mMaxY = 0;
-    let mHits = 0;
-
-    for (let y = 6; y < maxY; y += 2) {
-      for (let x = 6; x < sw - 6; x += 2) {
-        const idx = y * sw + x;
-        const diff = Math.abs(gray[idx] - prev[idx]);
-        const edge = Math.abs(gray[idx + 1] - gray[idx - 1]) + Math.abs(gray[idx + sw] - gray[idx - sw]);
-        if (diff > 0.075 && edge > 0.09) {
-          const wt = diff * 2.0 + edge * 0.4;
-          sumMX += x * wt;
-          sumMY += y * wt;
-          mWeight += wt;
-          mHits++;
-          if (x < mMinX) mMinX = x;
-          if (x > mMaxX) mMaxX = x;
-          if (y < mMinY) mMinY = y;
-          if (y > mMaxY) mMaxY = y;
-        }
-      }
-    }
-
-    for (let i = 0; i < gray.length; i++) {
-      prev[i] = prev[i] * 0.55 + gray[i] * 0.45;
-    }
-
-    const mW = mMaxX - mMinX;
-    const mH = mMaxY - mMinY;
-    if (mHits < 18 || mWeight <= 0.3 || mW < 16 || mH < 18 || mW > sw * 0.85) {
-      return [];
-    }
-
-    const mAspect = mH / Math.max(1, mW);
-    if (mAspect < 0.40 || mAspect > 2.8) {
-      return [];
-    }
-
-    const cx = sumMX / Math.max(1, mWeight);
-    const boxW = Math.min(0.68, Math.max(0.16, (mW / sw) * 1.15));
-    const boxH = Math.min(0.55, Math.max(0.16, Math.min(mH * 0.82, mW * 0.95) / sh));
-    const nx = Math.max(0.02, Math.min(0.98 - boxW, (cx / sw) - boxW * 0.5));
-    const ny = Math.max(0.02, Math.min(0.98 - boxH, (mMinY / sh) - 0.02));
-    const score = Math.min(0.86, 0.55 + (mHits / 280) * 0.31);
-    return [{ nx, ny, nw: boxW, nh: boxH, score }];
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0];
+    return [expandFaceToUpperChest(best.nx, best.ny, best.nw, best.nh)];
   }
 
   function mapVideoNormToCanvas(nx, ny, canvasW, canvasH, videoW, videoH, params) {
@@ -372,7 +275,7 @@
         meters: distInfo.meters,
         zone: distInfo.zone
       };
-    }).filter(b => b.tw > 22 && b.th > 22);
+    }).filter(b => b.tw > 24 && b.th > 24);
 
     if (mapped.length === 0) {
       trackerState.tracks = [];
@@ -393,7 +296,7 @@
         const tCx = tr.tx + tr.tw * 0.5;
         const tCy = tr.ty + tr.th * 0.5;
         const dist = Math.hypot(dCx - tCx, dCy - tCy);
-        if (dist < Math.max(tr.tw, tr.th, det.tw, det.th) * 1.15 && dist < bestDist) {
+        if (dist < Math.max(tr.tw, tr.th, det.tw, det.th) * 1.2 && dist < bestDist) {
           bestDist = dist;
           bestIdx = i;
         }
@@ -415,7 +318,7 @@
           tr.vy *= 0.4;
         }
 
-        if (sizeDelta > 9) {
+        if (sizeDelta > 8) {
           tr.tw = det.tw;
           tr.th = det.th;
           tr.prox = det.prox;
@@ -449,14 +352,14 @@
       }
     });
 
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 115);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 100);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
     }
   }
 
   function stepTrackPhysics(nowMs) {
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 115);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 100);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
       return;
@@ -518,32 +421,34 @@
           if (bb && bb.width > 8 && bb.height > 8) {
             boxes.push({
               ...expandFaceToUpperChest(bb.x / vw, bb.y / vh, bb.width / vw, bb.height / vh),
-              score: 0.94
+              score: 0.95
             });
           }
         }
-      } else if (trackerState.engine === 'mediapipe' && trackerState.detector) {
-        const sw = trackerState.scanCanvas.width;
-        const sh = trackerState.scanCanvas.height;
-        trackerState.scanCtx.drawImage(videoEl, 0, 0, sw, sh);
-        const res = trackerState.detector.detectForVideo(trackerState.scanCanvas, nowMs);
+      } else if (trackerState.engine === 'mediapipe-face' && trackerState.detector) {
+        const sw = trackerState.faceCanvas.width;
+        const sh = trackerState.faceCanvas.height;
+        trackerState.faceCtx.drawImage(videoEl, 0, 0, sw, sh);
+        const res = trackerState.detector.detectForVideo(trackerState.faceCanvas, nowMs);
         const list = (res && res.detections) ? res.detections : [];
         for (let i = 0; i < list.length; i++) {
           const d = list[i];
           const bb = d.boundingBox;
           const cat = d.categories && d.categories[0];
-          if (bb && (!cat || cat.categoryName === 'person') && (cat ? cat.score >= 0.45 : true)) {
-            const cropped = cropToUpperChest(bb.originX / sw, bb.originY / sh, bb.width / sw, bb.height / sh);
-            boxes.push({ ...cropped, score: cat ? cat.score : 0.88 });
+          if (bb && (!cat || cat.score >= 0.50)) {
+            boxes.push({
+              ...expandFaceToUpperChest(bb.originX / sw, bb.originY / sh, bb.width / sw, bb.height / sh),
+              score: cat ? cat.score : 0.90
+            });
           }
         }
       } else {
-        boxes = detectHumanBalancedFallback(videoEl);
+        boxes = detectFaceStructureFallback(videoEl);
       }
 
       updateTracks(boxes, nowMs, canvasW, canvasH, vw, vh, params);
     } catch (e) {
-      trackerState.engine = 'human-vision';
+      trackerState.engine = 'face-only';
       trackerState.tracks = [];
     } finally {
       trackerState.isInferring = false;
@@ -714,7 +619,6 @@
     reset: () => {
       trackerState.tracks = [];
       trackerState.nextTrackId = 1;
-      trackerState.prevGray = null;
       trackerState.lastHudDrawMs = 0;
     },
     updateAndRender: (videoEl, osdCanvas, osdCtx, uploadFn, nowMs, params, isLandscape) => {
