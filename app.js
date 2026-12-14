@@ -137,31 +137,23 @@ let activePreviewId = null;
   }, { passive: false });
 })();
 
-// Modos de captura:
-// 'std'  -> Standard 30 FPS NightShot
-// 'step' -> Step-Printing 12 FPS + Quadros Fantasmas
-// 'err'  -> Jitter (0.1s a 4s) com looping ping-pong + bad tracking + CRT scanlines; e NO SIGNAL (0.1s a 4s) com queda brusca de frames; além do HUD burn-in piscando + aviso "error" vermelho discreto
-// 'trm'  -> Visão Térmica Roxo / Rosa / Vermelho
 const CAPTURE_MODES = ['std', 'step', 'err', 'trm', 'trk'];
 let lastStepDrawMs = 0;
 let lastErrFrameDropMs = 0;
 
-// Buffer de quadros fantasmas para STEP e LOOP ping-pong do JITTER
 const ghostSnapCanvas = document.createElement('canvas');
 const ghostSnapCtx = ghostSnapCanvas.getContext('2d', { willReadFrequently: true });
 let hasGhost1 = false;
 let hasGhost2 = false;
 let lastLoopSnapMs = 0;
 
-// Canvas OSD para queimar "NO SIGNAL" e o burn-in de HUD + aviso "error" vermelho no modo ERR
 const osdCanvas = document.createElement('canvas');
 osdCanvas.width = 720;
 osdCanvas.height = 1280;
 const osdCtx = osdCanvas.getContext('2d');
 let lastOsdSignature = '';
 
-// Armazenamento de mídias capturadas na sessão
-const capturedItems = []; // { id, type, filename, blob, url, thumbUrl, dateStr, timeStr, sizeStr }
+const capturedItems = [];
 
 const RESOLUTIONS = {
   '360':  { width: 360,  height: 640,  label: '360P',  bitrate: 1800000 },
@@ -174,9 +166,6 @@ function randomDurationMs(minSec = 0.1, maxSec = 4.0) {
   return (minSec + Math.random() * (maxSec - minSec)) * 1000;
 }
 
-// ==========================================
-// 1. PERSISTÊNCIA DOS AJUSTES (localStorage)
-// ==========================================
 const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v11';
 
 const DEFAULT_SETTINGS = {
@@ -188,7 +177,7 @@ const DEFAULT_SETTINGS = {
   zoom: 1.0,
   resKey: '720',
   captureMode: 'std',
-  landscapeHud: false // false = vertical (9:16), true = horizontal (16:9)
+  landscapeHud: false
 };
 
 function loadSavedSettings() {
@@ -297,7 +286,6 @@ function renderBurnedHudAndError(ctx, w, h, landscape, blinkHudOn, showRedError)
     ctx.strokeStyle = 'rgba(77, 255, 115, 0.76)';
 
     if (landscape) {
-      // HUD 16:9 rotacionado horizontalmente para leitura deitada dentro do visor
       const hudW = h * 0.92;
       const hudH = hudW * (9 / 16);
       const padX = Math.round(hudW * 0.035);
@@ -363,7 +351,6 @@ function renderBurnedHudAndError(ctx, w, h, landscape, blinkHudOn, showRedError)
     ctx.restore();
   }
 
-  // Aviso "error" vermelho em lugar discreto da tela
   if (showRedError) {
     ctx.save();
     const jx = (Math.random() - 0.5) * 3;
@@ -411,7 +398,6 @@ function updateErrBurnInOsd(nowMs, errState, landscape = isLandscapeHud) {
   }
 
   const isNoSignal = errState && errState.staticBurst > 0.001;
-  // HUD burn-in pisca intermitentemente no modo ERR
   const blinkPhase = Math.floor(nowMs / 240);
   const blinkHudOn = (blinkPhase % 3) !== 0;
   const showRedError = Math.floor(nowMs / 190) % 2 === 0;
@@ -438,7 +424,6 @@ function updateErrBurnInOsd(nowMs, errState, landscape = isLandscapeHud) {
 
     osdCtx.translate(cx, cy);
     if (landscape) {
-      // Rotacionado para ficar na horizontal quando o visor é lido em 16:9
       osdCtx.rotate(Math.PI / 2);
     }
 
@@ -480,7 +465,6 @@ function resetErrDirector(nowMs = performance.now()) {
 }
 
 function updateOrientationUI() {
-  const ratioLabel = isLandscapeHud ? '16:9' : '9:16';
   const target = RESOLUTIONS[currentResKey];
   hudResLabel.textContent = `${target.label} 9:16`;
 
@@ -566,9 +550,6 @@ function syncControlsFromParams() {
   updateOrientationUI();
 }
 
-// ==========================================
-// 2. MOTOR DE GLITCH & DIRETOR DE FALHAS (MODE: ERR)
-// ==========================================
 const glitchState = {
   isBursting: false,
   burstEndTime: 0,
@@ -666,9 +647,6 @@ function updateErrDirector(nowMs) {
   return stateOut;
 }
 
-// ==========================================
-// 3. FORMATAÇÃO DE DATA, HORA E TAMANHO
-// ==========================================
 function formatDateAndTime(dateObj) {
   const day = String(dateObj.getDate()).padStart(2, '0');
   const month = String(dateObj.getMonth() + 1).padStart(2, '0');
@@ -693,9 +671,6 @@ function formatFileSize(bytes) {
   return `${mb.toFixed(2)} MB`;
 }
 
-// ==========================================
-// 4. LISTA DE MÍDIAS, INDEXEDDB & ESTATÍSTICAS
-// ==========================================
 const storageUsedLabel = document.getElementById('storage-used-label');
 const storageQuotaLabel = document.getElementById('storage-quota-label');
 const storageBarFill = document.getElementById('storage-bar-fill');
@@ -1175,9 +1150,6 @@ async function clearAllCapturedMedia() {
   renderMediaList();
 }
 
-// ==========================================
-// 5. SCREEN WAKE LOCK
-// ==========================================
 async function requestScreenWakeLock() {
   if ('wakeLock' in navigator) {
     try {
@@ -1195,9 +1167,6 @@ document.addEventListener('visibilitychange', async () => {
   }
 });
 
-// ==========================================
-// 6. INICIALIZAÇÃO WEBGL
-// ==========================================
 function createShader(gl, type, source) {
   const shader = gl.createShader(type);
   gl.shaderSource(shader, source);
@@ -1300,9 +1269,6 @@ gl.uniform1i(uOsdTex, 3);
 
 syncControlsFromParams();
 
-// ==========================================
-// 7. CÂMERA & RECUPERAÇÃO ANTI-CONGELAMENTO
-// ==========================================
 function showPowerOnRecoveryOverlay() {
   startOverlay.style.display = 'flex';
 }
@@ -1495,7 +1461,6 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
       lastProxSampleMs = nowMs;
       try {
         proxSampleCtx.drawImage(video, 0, 0, proxSampleCanvas.width, proxSampleCanvas.height);
-        // Amostra região central (objeto próximo) vs bordas (ambiente/fundo)
         const cData = proxSampleCtx.getImageData(16, 28, 16, 28).data;
         const eData = proxSampleCtx.getImageData(2, 4, 44, 6).data;
 
@@ -1517,7 +1482,6 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
         }
         const edgeAvg = edgeLumSum / Math.max(1, edgeCount);
 
-        // Quando há objeto próximo no centro, brilho/pico central sobe em relação às bordas
         const contrastRatio = Math.max(0, centerAvg - edgeAvg * 0.78);
         const rawProx = Math.min(1.0, Math.max(0.0,
           (centerAvg - 0.18) * 1.45 + contrastRatio * 1.85 + (centerMax - 0.55) * 0.65
@@ -1559,7 +1523,7 @@ function render(nowMs = performance.now()) {
     if (curTime !== lastFreezeCheckTime) {
       lastFreezeCheckTime = curTime;
       lastFreezeAdvanceMs = nowMs;
-    } else if (lastFreezeAdvanceMs > 0 && (nowMs - lastFreezeAdvanceMs > 3000) && currentMode !== 'err') {
+    } else if (lastFreezeAdvanceMs > 0 && (nowMs - lastFreezeAdvanceMs > 4500) && currentMode !== 'err' && currentMode !== 'trk') {
       showPowerOnRecoveryOverlay();
     }
   }
@@ -1636,13 +1600,6 @@ function playShutterSound() {
   } catch (e) {}
 }
 
-// ==========================================
-// 8. CAPTURA DE FOTO E VÍDEO
-// ==========================================
-
-// ==========================================
-// 8B. CORREÇÃO DE METADADOS DE DURAÇÃO (WEBM / MP4)
-// ==========================================
 function writeDoubleBE(val) {
   const buf = new ArrayBuffer(8);
   const view = new DataView(buf);
@@ -1651,11 +1608,9 @@ function writeDoubleBE(val) {
 }
 
 function patchWebmDuration(uint8, durationMs) {
-  // Procura elemento Duration (ID 0x44 0x89) dentro do Info do Matroska/WebM
   for (let i = 0; i < uint8.length - 10; i++) {
     if (uint8[i] === 0x44 && uint8[i + 1] === 0x89) {
       const sizeByte = uint8[i + 2];
-      // Float 64-bit tem sizeByte 0x88 (8 bytes)
       if (sizeByte === 0x88 && i + 10 < uint8.length) {
         const bytes = writeDoubleBE(Math.max(100, durationMs));
         for (let b = 0; b < 8; b++) {
@@ -1663,7 +1618,6 @@ function patchWebmDuration(uint8, durationMs) {
         }
         return true;
       }
-      // Float 32-bit tem sizeByte 0x84 (4 bytes)
       if (sizeByte === 0x84 && i + 6 < uint8.length) {
         const f32 = new Float32Array([Math.max(100, durationMs)]);
         const fBytes = new Uint8Array(f32.buffer).slice().reverse();
@@ -1678,12 +1632,10 @@ function patchWebmDuration(uint8, durationMs) {
 }
 
 function patchMp4DurationBox(uint8, durationMs) {
-  // Atualiza campos de duração (mvhd / tkhd) em boxes MP4 padrão quando presentes
   const textDecoder = new TextDecoder('latin1');
   const fullStr = textDecoder.decode(uint8);
   let updated = false;
 
-  // Procura 'mvhd' (Movie Header Box)
   let idx = fullStr.indexOf('mvhd');
   while (idx !== -1 && idx + 32 < uint8.length) {
     const version = uint8[idx + 4];
@@ -1702,13 +1654,11 @@ function patchMp4DurationBox(uint8, durationMs) {
     idx = fullStr.indexOf('mvhd', idx + 4);
   }
 
-  // Procura 'tkhd' (Track Header Box)
   let tIdx = fullStr.indexOf('tkhd');
   while (tIdx !== -1 && tIdx + 36 < uint8.length) {
     const version = uint8[tIdx + 4];
     const view = new DataView(uint8.buffer, uint8.byteOffset, uint8.byteLength);
     if (version === 0 && tIdx + 28 <= uint8.length) {
-      // Para achar timeScale no mesmo moov/trak, usa 1000 se não houver mvhd próximo
       const durUnits = Math.max(1, Math.round(durationMs));
       const curDur = view.getUint32(tIdx + 24, false);
       if (curDur > 0 && curDur < 0xffffffff) {
@@ -1865,9 +1815,6 @@ function toggleRecording() {
   }
 }
 
-// ==========================================
-// 9. EVENTOS DOS CONTROLES (COM AUTO-SAVE)
-// ==========================================
 btnPower.addEventListener('click', async () => {
   lastFreezeCheckTime = -1;
   lastFreezeAdvanceMs = performance.now();
