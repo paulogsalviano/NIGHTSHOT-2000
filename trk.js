@@ -3,7 +3,7 @@
 // ==========================================
 (function initHumanTrackerModule() {
   const trackerState = {
-    engine: 'human-only', // 'mediapipe' | 'native-face' | 'human-only'
+    engine: 'human-strict', // 'mediapipe' | 'native-face' | 'human-strict'
     detector: null,
     initStarted: false,
     lastInferMs: 0,
@@ -13,19 +13,20 @@
     hudDrawIntervalMs: 28,
     tracks: [],
     nextTrackId: 1,
-    prevGray: null,
+    prevSkinMask: null,
     scanCanvas: document.createElement('canvas'),
     scanCtx: null,
     skinCanvas: document.createElement('canvas'),
     skinCtx: null
   };
 
-  trackerState.scanCanvas.width = 108;
+  trackerState.scanCanvas.width = 128;
   trackerState.scanCanvas.height = 192;
   trackerState.scanCtx = trackerState.scanCanvas.getContext('2d', { willReadFrequently: true });
 
-  trackerState.skinCanvas.width = 96;
-  trackerState.skinCanvas.height = 128;
+  // Resolução maior (128x160) para detecção de rosto/busto estável e menos oscilação
+  trackerState.skinCanvas.width = 128;
+  trackerState.skinCanvas.height = 160;
   trackerState.skinCtx = trackerState.skinCanvas.getContext('2d', { willReadFrequently: true });
 
   function loadScriptAsync(src) {
@@ -77,7 +78,7 @@
             modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite',
             delegate: 'GPU'
           },
-          scoreThreshold: 0.50,
+          scoreThreshold: 0.52,
           maxResults: 4,
           categoryAllowlist: ['person'],
           runningMode: 'VIDEO'
@@ -138,7 +139,7 @@
     };
   }
 
-  // Detector humano estrito sem IA: exige clusters coerentes de pele/rosto/busto humano
+  // Detector humano estrito com grade 24x24, borda anti-fundos amadeirados/quentes e estabilização de centro/tamanho
   function detectStrictHumanFallback(videoEl) {
     const w = trackerState.skinCanvas.width;
     const h = trackerState.skinCanvas.height;
@@ -146,9 +147,8 @@
     ctx.drawImage(videoEl, 0, 0, w, h);
     const data = ctx.getImageData(0, 0, w, h).data;
 
-    // Grade 16x16 para validar densidade local e proporção humana
-    const cols = 16;
-    const rows = 16;
+    const cols = 24;
+    const rows = 24;
     const cellW = w / cols;
     const cellH = h / rows;
     const cellHits = new Uint16Array(cols * rows);
@@ -160,18 +160,21 @@
         const g = data[idx + 1];
         const b = data[idx + 2];
 
-        // Filtro de tons de pele YCbCr / RGB com proteção contra branco estourado e saturação artificial
+        // Filtro mais restrito de tons de pele humana (evita madeira, parede amarela/laranja e luzes)
         const maxC = Math.max(r, g, b);
         const minC = Math.min(r, g, b);
-        const diffRB = r - b;
-        const diffRG = r - g;
+        const rg = r - g;
+        const rb = r - b;
+        const gb = g - b;
 
         const isSkin =
-          r > 65 && g > 35 && b > 18 &&
-          maxC - minC > 12 &&
-          diffRB > 14 && diffRB < 155 &&
-          diffRG > 4 && diffRG < 110 &&
-          r >= g && g >= b * 0.78;
+          r > 72 && g > 40 && b > 22 &&
+          r < 245 &&
+          (maxC - minC) > 16 &&
+          rg >= 8 && rg <= 82 &&
+          rb >= 22 && rb <= 135 &&
+          gb >= 4 &&
+          r >= g && g >= b * 0.85;
 
         if (isSkin) {
           const cx = Math.min(cols - 1, Math.floor(x / cellW));
@@ -181,14 +184,12 @@
       }
     }
 
-    // Só ativa células com densidade real de pele (evita chuvisco/ruído)
-    const activeCells = [];
-    const minHitsPerCell = Math.max(8, Math.floor((cellW * cellH) * 0.16));
+    const minHitsPerCell = Math.max(6, Math.floor((cellW * cellH) * 0.24));
+    const activeMap = new Uint8Array(cols * rows);
 
     for (let cy = 0; cy < rows; cy++) {
       for (let cx = 0; cx < cols; cx++) {
         if (cellHits[cy * cols + cx] >= minHitsPerCell) {
-          // Verifica vizinhança para garantir cluster contínuo (não ponto solto)
           let neighbors = 0;
           for (let dy = -1; dy <= 1; dy++) {
             for (let dx = -1; dx <= 1; dx++) {
@@ -200,22 +201,41 @@
               }
             }
           }
-          if (neighbors >= 2) {
-            activeCells.push({ cx, cy, hits: cellHits[cy * cols + cx] });
+          if (neighbors >= 3) {
+            activeMap[cy * cols + cx] = 1;
           }
         }
       }
     }
 
-    if (activeCells.length < 4) {
+    // Estabilidade temporal da máscara de pele para não tremular quando parado
+    if (!trackerState.prevSkinMask) {
+      trackerState.prevSkinMask = activeMap;
+    }
+
+    const stableCells = [];
+    for (let cy = 0; cy < rows; cy++) {
+      for (let cx = 0; cx < cols; cx++) {
+        const idx = cy * cols + cx;
+        const curr = activeMap[idx];
+        const prev = trackerState.prevSkinMask[idx];
+        if (curr === 1 || (prev === 1 && cellHits[idx] >= Math.floor(minHitsPerCell * 0.72))) {
+          stableCells.push({ cx, cy, hits: cellHits[idx] });
+        }
+      }
+    }
+    trackerState.prevSkinMask = activeMap;
+
+    // Exige cluster substancial (evita pontinhos isolados ou objetos pequenos no fundo)
+    if (stableCells.length < 8) {
       return [];
     }
 
     let minCx = cols, maxCx = -1, minCy = rows, maxCy = -1;
     let sumX = 0, sumY = 0, wSum = 0;
 
-    for (let i = 0; i < activeCells.length; i++) {
-      const c = activeCells[i];
+    for (let i = 0; i < stableCells.length; i++) {
+      const c = stableCells[i];
       if (c.cx < minCx) minCx = c.cx;
       if (c.cx > maxCx) maxCx = c.cx;
       if (c.cy < minCy) minCy = c.cy;
@@ -228,24 +248,29 @@
     const spanCols = maxCx - minCx + 1;
     const spanRows = maxCy - minCy + 1;
 
-    // Rejeita regiões estreitas demais, largas demais ou muito espalhadas
-    if (spanCols < 2 || spanRows < 2 || spanCols > 13 || spanRows > 14) {
+    if (spanCols < 3 || spanRows < 3 || spanCols > 18 || spanRows > 19) {
       return [];
     }
 
     const aspect = spanRows / Math.max(1, spanCols);
-    if (aspect < 0.45 || aspect > 2.6) {
+    if (aspect < 0.45 || aspect > 2.4) {
       return [];
     }
 
-    const meanCx = sumX / Math.max(1, wSum);
-    const boxW = Math.min(0.68, Math.max(0.14, (spanCols / cols) * 1.45));
-    const boxH = Math.min(0.55, Math.max(0.14, (spanRows / rows) * 1.35));
+    // Quantiza centro e tamanho em passos suaves para eliminar micro-oscilação quando o humano está parado
+    const rawCx = sumX / Math.max(1, wSum);
+    const qCx = Math.round(rawCx * 2) / 2;
+    const qSpanCols = Math.max(3, Math.round(spanCols / 2) * 2);
+    const qSpanRows = Math.max(3, Math.round(spanRows / 2) * 2);
+    const qMinCy = Math.max(0, Math.round(minCy / 2) * 2);
 
-    const nx = Math.max(0.02, Math.min(0.98 - boxW, (meanCx / cols) - boxW * 0.5));
-    const ny = Math.max(0.02, Math.min(0.98 - boxH, (minCy / rows) - boxH * 0.12));
+    const boxW = Math.min(0.68, Math.max(0.16, (qSpanCols / cols) * 1.42));
+    const boxH = Math.min(0.55, Math.max(0.16, (qSpanRows / rows) * 1.32));
 
-    const confidence = Math.min(0.91, 0.56 + (activeCells.length / 26) * 0.35);
+    const nx = Math.max(0.02, Math.min(0.98 - boxW, (qCx / cols) - boxW * 0.5));
+    const ny = Math.max(0.02, Math.min(0.98 - boxH, (qMinCy / rows) - boxH * 0.10));
+
+    const confidence = Math.min(0.92, 0.60 + (stableCells.length / 42) * 0.32);
     return [{ nx, ny, nw: boxW, nh: boxH, score: confidence }];
   }
 
@@ -315,7 +340,7 @@
         meters: distInfo.meters,
         zone: distInfo.zone
       };
-    }).filter(b => b.tw > 22 && b.th > 22);
+    }).filter(b => b.tw > 24 && b.th > 24);
 
     if (mapped.length === 0) {
       trackerState.tracks = [];
@@ -345,18 +370,30 @@
       if (bestIdx !== -1) {
         used.add(bestIdx);
         const tr = trackerState.tracks[bestIdx];
-        const prevTx = tr.tx;
-        const prevTy = tr.ty;
-        tr.vx = (det.tx - prevTx) * 0.65;
-        tr.vy = (det.ty - prevTy) * 0.65;
-        tr.tx = det.tx;
-        tr.ty = det.ty;
-        tr.tw = det.tw;
-        tr.th = det.th;
+
+        // Deadband para travar quando o humano está estático e responder rápido quando se move
+        const moveDelta = Math.hypot(det.tx - tr.tx, det.ty - tr.ty);
+        const sizeDelta = Math.hypot(det.tw - tr.tw, det.th - tr.th);
+
+        if (moveDelta > 9) {
+          tr.vx = (det.tx - tr.tx) * 0.55;
+          tr.vy = (det.ty - tr.ty) * 0.55;
+          tr.tx = det.tx;
+          tr.ty = det.ty;
+        } else {
+          tr.vx *= 0.4;
+          tr.vy *= 0.4;
+        }
+
+        if (sizeDelta > 12) {
+          tr.tw = det.tw;
+          tr.th = det.th;
+          tr.prox = det.prox;
+          tr.meters = det.meters;
+          tr.zone = det.zone;
+        }
+
         tr.score = det.score;
-        tr.prox = det.prox;
-        tr.meters = det.meters;
-        tr.zone = det.zone;
         tr.lastSeenMs = nowMs;
         tr.lockFrames = Math.min(60, tr.lockFrames + 1);
       } else {
@@ -382,14 +419,14 @@
       }
     });
 
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 110);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 100);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
     }
   }
 
   function stepTrackPhysics(nowMs) {
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 110);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 100);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
       return;
@@ -397,14 +434,38 @@
 
     for (let i = 0; i < trackerState.tracks.length; i++) {
       const tr = trackerState.tracks[i];
-      const predX = tr.tx + (tr.vx || 0) * 0.35;
-      const predY = tr.ty + (tr.vy || 0) * 0.35;
-      tr.x += (predX - tr.x) * 0.80;
-      tr.y += (predY - tr.y) * 0.80;
-      tr.w += (tr.tw - tr.w) * 0.78;
-      tr.h += (tr.th - tr.h) * 0.78;
-      tr.vx *= 0.82;
-      tr.vy *= 0.82;
+      const errX = tr.tx - tr.x;
+      const errY = tr.ty - tr.y;
+      const errW = tr.tw - tr.w;
+      const errH = tr.th - tr.h;
+
+      // Trava firme quando a diferença é pequena (humano parado); move rápido quando há deslocamento real
+      if (Math.abs(errX) > 1.8) {
+        tr.x += (tr.tx + (tr.vx || 0) * 0.22 - tr.x) * 0.72;
+      } else {
+        tr.x = tr.tx;
+      }
+
+      if (Math.abs(errY) > 1.8) {
+        tr.y += (tr.ty + (tr.vy || 0) * 0.22 - tr.y) * 0.72;
+      } else {
+        tr.y = tr.ty;
+      }
+
+      if (Math.abs(errW) > 2.5) {
+        tr.w += errW * 0.65;
+      } else {
+        tr.w = tr.tw;
+      }
+
+      if (Math.abs(errH) > 2.5) {
+        tr.h += errH * 0.65;
+      } else {
+        tr.h = tr.th;
+      }
+
+      tr.vx *= 0.75;
+      tr.vy *= 0.75;
     }
   }
 
@@ -442,7 +503,7 @@
           const d = list[i];
           const bb = d.boundingBox;
           const cat = d.categories && d.categories[0];
-          if (bb && (!cat || cat.categoryName === 'person') && (cat ? cat.score >= 0.50 : true)) {
+          if (bb && (!cat || cat.categoryName === 'person') && (cat ? cat.score >= 0.52 : true)) {
             const cropped = cropToUpperChest(bb.originX / sw, bb.originY / sh, bb.width / sw, bb.height / sh);
             boxes.push({ ...cropped, score: cat ? cat.score : 0.88 });
           }
@@ -453,7 +514,7 @@
 
       updateTracks(boxes, nowMs, canvasW, canvasH, vw, vh, params);
     } catch (e) {
-      trackerState.engine = 'human-only';
+      trackerState.engine = 'human-strict';
       trackerState.tracks = [];
     } finally {
       trackerState.isInferring = false;
@@ -464,7 +525,6 @@
     ctx.clearRect(0, 0, w, h);
     stepTrackPhysics(nowMs);
 
-    // Só desenha quando há alvo humano válido
     if (trackerState.tracks.length === 0) {
       return;
     }
@@ -625,7 +685,7 @@
     reset: () => {
       trackerState.tracks = [];
       trackerState.nextTrackId = 1;
-      trackerState.prevGray = null;
+      trackerState.prevSkinMask = null;
       trackerState.lastHudDrawMs = 0;
     },
     updateAndRender: (videoEl, osdCanvas, osdCtx, uploadFn, nowMs, params, isLandscape) => {
