@@ -5,6 +5,8 @@ const video = document.getElementById('camera-feed');
 // Controles UI
 const startOverlay = document.getElementById('start-overlay');
 const shutterFlash = document.getElementById('shutter-flash');
+const tapFocusReticle = document.getElementById('tap-focus-reticle');
+const tapFocusTag = document.getElementById('tap-focus-tag');
 const btnPower = document.getElementById('btn-power');
 const btnFlash = document.getElementById('btn-flash');
 const resSelect = document.getElementById('res-select');
@@ -166,7 +168,7 @@ function randomDurationMs(minSec = 0.1, maxSec = 4.0) {
   return (minSec + Math.random() * (maxSec - minSec)) * 1000;
 }
 
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v13';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v14';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -1326,6 +1328,7 @@ async function startCamera() {
     currentStream.getTracks().forEach(track => track.stop());
   }
 
+  restoreAutoFocusAndExposure();
   const target = RESOLUTIONS[currentResKey];
   canvas.width = target.width;
   canvas.height = target.height;
@@ -1395,6 +1398,123 @@ function pushGhostFrameFromCanvas() {
 let tapFocusX = 0.5;
 let tapFocusY = 0.5;
 let tapActive = false;
+let tapStrength = 0.0;
+let tapSettleTimer = null;
+let tapFadeTimer = null;
+let lastMotionSampleMs = 0;
+let prevMotionFrame = null;
+let motionAccum = 0.0;
+const motionCanvas = document.createElement('canvas');
+motionCanvas.width = 48;
+motionCanvas.height = 84;
+const motionCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
+
+function hideTapReticle() {
+  if (tapSettleTimer) {
+    clearTimeout(tapSettleTimer);
+    tapSettleTimer = null;
+  }
+  if (tapFadeTimer) {
+    clearTimeout(tapFadeTimer);
+    tapFadeTimer = null;
+  }
+  if (!tapFocusReticle) return;
+  tapFocusReticle.classList.remove('locked');
+  tapFocusReticle.classList.add('fading');
+  tapFadeTimer = setTimeout(() => {
+    if (!tapActive) {
+      tapFocusReticle.classList.add('hidden');
+      tapFocusReticle.classList.remove('fading');
+    }
+  }, 220);
+}
+
+function showTapReticleAt(clientX, clientY, aeHint = 'AF/AE') {
+  if (!tapFocusReticle) return;
+  const vfRect = canvas.parentElement ? canvas.parentElement.getBoundingClientRect() : canvas.getBoundingClientRect();
+  const relX = clientX - vfRect.left;
+  const relY = clientY - vfRect.top;
+
+  if (tapSettleTimer) clearTimeout(tapSettleTimer);
+  if (tapFadeTimer) clearTimeout(tapFadeTimer);
+
+  tapFocusReticle.style.left = `${relX}px`;
+  tapFocusReticle.style.top = `${relY}px`;
+  if (tapFocusTag) {
+    tapFocusTag.textContent = aeHint;
+  }
+  tapFocusReticle.classList.remove('hidden', 'fading', 'locked');
+  void tapFocusReticle.offsetWidth;
+  tapSettleTimer = setTimeout(() => {
+    if (tapActive) {
+      tapFocusReticle.classList.add('locked');
+    }
+  }, 30);
+}
+
+async function restoreAutoFocusAndExposure() {
+  const wasActive = tapActive;
+  tapActive = false;
+  tapStrength = 0.0;
+  prevMotionFrame = null;
+  motionAccum = 0.0;
+  if (wasActive) {
+    hideTapReticle();
+  }
+
+  if (!currentStream || !currentStream.getVideoTracks) return;
+  const track = currentStream.getVideoTracks()[0];
+  if (!track || !track.applyConstraints) return;
+
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  const constraint = {};
+  if (caps.focusMode && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+    constraint.focusMode = 'continuous';
+  }
+  if (caps.exposureMode && Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
+    constraint.exposureMode = 'continuous';
+  }
+  if (Object.keys(constraint).length > 0) {
+    try {
+      await track.applyConstraints({ advanced: [constraint] });
+    } catch (e) {}
+  }
+}
+
+function checkSceneMotionForAutoReset(nowMs) {
+  if (!tapActive || !motionCtx || video.readyState < video.HAVE_CURRENT_DATA) return;
+  if (nowMs - lastMotionSampleMs < 80) return;
+  lastMotionSampleMs = nowMs;
+
+  try {
+    motionCtx.drawImage(video, 0, 0, motionCanvas.width, motionCanvas.height);
+    const frame = motionCtx.getImageData(0, 0, motionCanvas.width, motionCanvas.height).data;
+
+    if (prevMotionFrame && prevMotionFrame.length === frame.length) {
+      let diffSum = 0;
+      let sampleCount = 0;
+      for (let i = 0; i < frame.length; i += 16) {
+        const lCur = frame[i] * 0.299 + frame[i + 1] * 0.587 + frame[i + 2] * 0.114;
+        const lPrev = prevMotionFrame[i] * 0.299 + prevMotionFrame[i + 1] * 0.587 + prevMotionFrame[i + 2] * 0.114;
+        diffSum += Math.abs(lCur - lPrev);
+        sampleCount++;
+      }
+      const avgDiff = diffSum / Math.max(1, sampleCount);
+      if (avgDiff > 7.5) {
+        motionAccum += (avgDiff - 7.5) * 0.12;
+      } else {
+        motionAccum = Math.max(0, motionAccum - 0.18);
+      }
+
+      if (motionAccum >= 1.0) {
+        restoreAutoFocusAndExposure();
+        return;
+      }
+    }
+
+    prevMotionFrame = new Uint8ClampedArray(frame);
+  } catch (e) {}
+}
 
 function getContainedCanvasUV(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
@@ -1437,6 +1557,10 @@ async function triggerAutoFocusAndExposureAtPoint(clientX, clientY) {
   tapFocusX = pt.u;
   tapFocusY = pt.vGL;
   tapActive = true;
+  tapStrength = 1.0;
+  prevMotionFrame = null;
+  motionAccum = 0.0;
+  showTapReticleAt(clientX, clientY, 'AF/AE');
 
   if (!currentStream || !currentStream.getVideoTracks) return;
   const track = currentStream.getVideoTracks()[0];
@@ -1559,8 +1683,14 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
 
     gl.uniform1f(uTorchActive, torchOn ? 1.0 : 0.0);
     gl.uniform1f(uIrFlare, irFlareProgress);
+    checkSceneMotionForAutoReset(nowMs);
+    if (tapActive) {
+      tapStrength = Math.min(1.0, tapStrength + 0.08);
+    } else {
+      tapStrength = Math.max(0.0, tapStrength - 0.12);
+    }
     gl.uniform2f(uTapFocusUV, tapFocusX, tapFocusY);
-    gl.uniform1f(uTapPulse, tapActive ? 1.0 : 0.0);
+    gl.uniform1f(uTapPulse, tapStrength);
     gl.uniform1f(uNearProx, smoothedNearProx);
     gl.uniform1f(uGhostMix1, mix1);
     gl.uniform1f(uGhostMix2, mix2);

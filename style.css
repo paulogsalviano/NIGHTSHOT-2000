@@ -89,6 +89,77 @@ html, body {
   transition: none;
 }
 
+/* Indicador visual de foco / exposição onde o usuário toca */
+.tap-focus-reticle {
+  position: absolute;
+  width: 54px;
+  height: 54px;
+  transform: translate(-50%, -50%) scale(1.18);
+  border: 1px solid rgba(77, 255, 115, 0.45);
+  box-shadow: 0 0 10px rgba(77, 255, 115, 0.25);
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  transition: transform 0.16s ease-out, opacity 0.22s ease-out, border-color 0.2s ease-out;
+}
+
+.tap-focus-reticle.locked {
+  transform: translate(-50%, -50%) scale(1.0);
+  opacity: 0.92;
+  border-color: rgba(77, 255, 115, 0.85);
+}
+
+.tap-focus-reticle.fading {
+  transform: translate(-50%, -50%) scale(0.92);
+  opacity: 0;
+}
+
+.tap-focus-corner {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-color: var(--lcd-green);
+  border-style: solid;
+}
+
+.tap-focus-corner.tl {
+  top: -1px;
+  left: -1px;
+  border-width: 2px 0 0 2px;
+}
+
+.tap-focus-corner.tr {
+  top: -1px;
+  right: -1px;
+  border-width: 2px 2px 0 0;
+}
+
+.tap-focus-corner.bl {
+  bottom: -1px;
+  left: -1px;
+  border-width: 0 0 2px 2px;
+}
+
+.tap-focus-corner.br {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 2px 2px 0;
+}
+
+.tap-focus-tag {
+  position: absolute;
+  left: 50%;
+  bottom: -14px;
+  transform: translateX(-50%);
+  font-size: 7.5px;
+  font-weight: bold;
+  letter-spacing: 0.4px;
+  color: var(--lcd-green);
+  text-shadow: 0 0 6px var(--lcd-glow), 1px 1px 0 #000;
+  white-space: nowrap;
+}
+
+
 /* Camada HUD 9:16 (Vertical) */
 .hud-overlay.hud-portrait {
   position: absolute;

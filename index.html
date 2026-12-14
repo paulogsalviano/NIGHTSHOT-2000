@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#050805" />
-  <title>NIGHTSHOT 2000 // V2.54</title>
+  <title>NIGHTSHOT 2000 // V2.55</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=254" />
+  <link rel="stylesheet" href="style.css?v=255" />
 </head>
 <body>
   <div class="handycam-chassis">
@@ -18,6 +18,15 @@
 
       <!-- Flash visual de obturador de foto -->
       <div id="shutter-flash" class="shutter-flash"></div>
+
+      <!-- Indicador visual de foco / exposição no ponto tocado -->
+      <div id="tap-focus-reticle" class="tap-focus-reticle hidden" aria-hidden="true">
+        <span class="tap-focus-corner tl"></span>
+        <span class="tap-focus-corner tr"></span>
+        <span class="tap-focus-corner bl"></span>
+        <span class="tap-focus-corner br"></span>
+        <span class="tap-focus-tag" id="tap-focus-tag">AF/AE</span>
+      </div>
 
       <!-- Camada HUD 9:16 (Vertical) -->
       <div class="hud-overlay hud-portrait" id="hud-overlay">
@@ -73,7 +82,7 @@
         <div class="boot-box">
           <p class="boot-title">NIGHTSHOT - 2000 // PAULOGSALVIANO HANDYCAM</p>
           <p class="boot-sub">Full HD [IR] Nightvision + Heatmap</p>
-          <p class="boot-ver">v2.54</p>
+          <p class="boot-ver">v2.55</p>
           <button id="btn-power" class="hw-btn primary">POWER ON [CAM]</button>
         </div>
       </div>
@@ -220,8 +229,8 @@
   <!-- Elemento de vídeo oculto (playsinline obrigatório no iOS Safari) -->
   <video id="camera-feed" playsinline muted autoplay style="display:none;"></video>
 
-  <script src="shaders.js?v=254"></script>
-    <script src="mediaDb.js?v=254"></script>
-  <script src="app.js?v=254"></script>
+  <script src="shaders.js?v=255"></script>
+    <script src="mediaDb.js?v=255"></script>
+  <script src="app.js?v=255"></script>
 </body>
 </html>
