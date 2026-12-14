@@ -399,8 +399,8 @@ const FRAGMENT_SHADER_SOURCE = `
     }
 
     if (u_vcrMode > 0.5) {
-      // Estética das referências: flash de câmera antiga estourando altos brilhos (brancos, metal, grillz, joias),
-      // sombras lavadas com leve tom cinza-arroxeado/frio de fita, e cores reais suaves/saturadas de fita
+      // Estética das referências: flash estourando altos brilhos, flares esbranquiçados nos pequenos pontos brilhantes
+      // (grillz, joias, metal, reflexos) e sombras lavadas com um toque extra de roxo de fita analógica
       vec3 vcrCol = rawRGB;
 
       // Chroma smear / arrasto horizontal analógico de fita de baixa resolução
@@ -408,17 +408,62 @@ const FRAGMENT_SHADER_SOURCE = `
       vec3 smearR = texture2D(u_image, clamp(clampedUV + vec2( 0.0085, 0.0), 0.003, 0.997)).rgb;
       vcrCol = mix(vcrCol, (vcrCol * 0.55 + smearL * 0.225 + smearR * 0.225), 0.42);
 
-      // Levanta sombras lavadas (nunca preto chapado) com leve viés cinza-violeta/azulado de fita antiga
+      // Levanta sombras lavadas com um pouco mais de roxo/violeta de fita analógica
       float lumaRaw = dot(vcrCol, vec3(0.299, 0.587, 0.114));
-      vec3 liftedShadows = max(vcrCol, vec3(0.085, 0.075, 0.105));
-      vcrCol = mix(liftedShadows, vcrCol * 1.12, smoothstep(0.08, 0.55, lumaRaw));
+      vec3 liftedShadows = max(vcrCol, vec3(0.115, 0.078, 0.155));
+      vcrCol = mix(liftedShadows, vcrCol * 1.12, smoothstep(0.08, 0.58, lumaRaw));
+      // Toque roxo sutil nas sombras e médios-baixos sem matar as cores originais
+      float purpleMask = 1.0 - smoothstep(0.10, 0.65, lumaRaw);
+      vcrCol += vec3(0.032, 0.004, 0.055) * purpleMask;
+
+      // Flares esbranquiçados / streak starburst nos pequenos pontos de brilho (grillz, joias, reflexos)
+      vec3 glintCross = vec3(0.0);
+      float flareSteps[4];
+      flareSteps[0] = 0.006;
+      flareSteps[1] = 0.013;
+      flareSteps[2] = 0.022;
+      flareSteps[3] = 0.033;
+
+      for (int i = 0; i < 4; i++) {
+        float d = flareSteps[i];
+        float w = (1.0 - float(i) * 0.20);
+        // Eixo horizontal e vertical (cruz de flare de lente) + diagonais curtas para estrelinha
+        vec3 sH1 = texture2D(u_image, clamp(clampedUV + vec2( d, 0.0), 0.003, 0.997)).rgb;
+        vec3 sH2 = texture2D(u_image, clamp(clampedUV + vec2(-d, 0.0), 0.003, 0.997)).rgb;
+        vec3 sV1 = texture2D(u_image, clamp(clampedUV + vec2(0.0,  d * 0.62), 0.003, 0.997)).rgb;
+        vec3 sV2 = texture2D(u_image, clamp(clampedUV + vec2(0.0, -d * 0.62), 0.003, 0.997)).rgb;
+
+        float lH1 = smoothstep(0.62, 0.95, max(max(sH1.r, sH1.g), sH1.b));
+        float lH2 = smoothstep(0.62, 0.95, max(max(sH2.r, sH2.g), sH2.b));
+        float lV1 = smoothstep(0.62, 0.95, max(max(sV1.r, sV1.g), sV1.b));
+        float lV2 = smoothstep(0.62, 0.95, max(max(sV2.r, sV2.g), sV2.b));
+
+        glintCross += vec3(0.97, 0.96, 1.0) * (lH1 + lH2) * 0.26 * w;
+        glintCross += vec3(0.97, 0.96, 1.0) * (lV1 + lV2) * 0.20 * w;
+
+        if (i < 3) {
+          float dd = d * 0.65;
+          vec3 sD1 = texture2D(u_image, clamp(clampedUV + vec2( dd,  dd * 0.62), 0.003, 0.997)).rgb;
+          vec3 sD2 = texture2D(u_image, clamp(clampedUV + vec2(-dd,  dd * 0.62), 0.003, 0.997)).rgb;
+          vec3 sD3 = texture2D(u_image, clamp(clampedUV + vec2( dd, -dd * 0.62), 0.003, 0.997)).rgb;
+          vec3 sD4 = texture2D(u_image, clamp(clampedUV + vec2(-dd, -dd * 0.62), 0.003, 0.997)).rgb;
+          float lD = smoothstep(0.66, 0.96, max(max(sD1.r, sD1.g), sD1.b))
+                   + smoothstep(0.66, 0.96, max(max(sD2.r, sD2.g), sD2.b))
+                   + smoothstep(0.66, 0.96, max(max(sD3.r, sD3.g), sD3.b))
+                   + smoothstep(0.66, 0.96, max(max(sD4.r, sD4.g), sD4.b));
+          glintCross += vec3(0.96, 0.94, 1.0) * lD * 0.14 * w;
+        }
+      }
 
       // Flash direto estourado: tudo que passa de brilho médio-alto estoura com halation levemente lilás/branco
       float maxCh = max(max(vcrCol.r, vcrCol.g), vcrCol.b);
       float flashClip = smoothstep(0.46, 0.88, maxCh);
-      float specularFlash = smoothstep(0.68, 0.98, lumaRaw);
-      vec3 flashTint = mix(vec3(0.96, 0.95, 1.0), vec3(1.0, 0.98, 1.0), specularFlash);
-      vcrCol = mix(vcrCol, flashTint, clamp(flashClip * 0.68 + specularFlash * 0.32, 0.0, 0.96));
+      float specularFlash = smoothstep(0.66, 0.97, lumaRaw);
+      vec3 flashTint = mix(vec3(0.96, 0.94, 1.0), vec3(1.0, 0.98, 1.0), specularFlash);
+      vcrCol = mix(vcrCol, flashTint, clamp(flashClip * 0.68 + specularFlash * 0.34, 0.0, 0.96));
+
+      // Soma os flares esbranquiçados dos pequenos pontos de brilho
+      vcrCol += glintCross * (0.72 + u_bloom * 0.65);
 
       // Realce leve de cor/contraste médio para manter textura de pele, roupa, metal e detalhes
       float midTone = smoothstep(0.12, 0.72, lumaRaw) * (1.0 - smoothstep(0.72, 0.98, lumaRaw));
@@ -506,7 +551,7 @@ const FRAGMENT_SHADER_SOURCE = `
     float irGrainAtten = u_torchActive > 0.5 ? mix(1.12, 0.58, irBeamMask) : 1.0;
     float grainStrength = u_grain * 0.26 * irGrainAtten;
     if (u_vcrMode > 0.5) {
-      outputColor += vec3(grainNoise * 0.82, grainNoise * 0.76, grainNoise * 0.90) * (grainStrength * 1.15);
+      outputColor += vec3(grainNoise * 0.88, grainNoise * 0.72, grainNoise * 0.96) * (grainStrength * 1.15);
     } else if (u_thermalMode > 0.5) {
       outputColor += vec3(grainNoise * 0.9, grainNoise * 0.3, grainNoise * 0.75) * grainStrength;
     } else {
