@@ -166,7 +166,7 @@ function randomDurationMs(minSec = 0.1, maxSec = 4.0) {
   return (minSec + Math.random() * (maxSec - minSec)) * 1000;
 }
 
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v11';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v12';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -1261,6 +1261,8 @@ const uEffectOrient = gl.getUniformLocation(program, 'u_effectOrient');
 const uTorchActive = gl.getUniformLocation(program, 'u_torchActive');
 const uIrFlare = gl.getUniformLocation(program, 'u_irFlare');
 const uNearProx = gl.getUniformLocation(program, 'u_nearProx');
+const uTapFocusUV = gl.getUniformLocation(program, 'u_tapFocusUV');
+const uTapPulse = gl.getUniformLocation(program, 'u_tapPulse');
 
 gl.uniform1i(uImage, 0);
 gl.uniform1i(uGhost1, 1);
@@ -1401,6 +1403,54 @@ function pushGhostFrameFromCanvas() {
   gl.activeTexture(gl.TEXTURE0);
 }
 
+let tapFocusX = 0.5;
+let tapFocusY = 0.5;
+let tapPulseStartMs = 0;
+const TAP_FOCUS_DURATION_MS = 1400;
+
+async function triggerAutoFocusAndExposureAtPoint(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+  const nx = Math.min(0.95, Math.max(0.05, (clientX - rect.left) / rect.width));
+  const ny = Math.min(0.95, Math.max(0.05, (clientY - rect.top) / rect.height));
+  const mirroredX = params.mirror > 0.5 ? (1.0 - nx) : nx;
+
+  tapFocusX = nx;
+  tapFocusY = ny;
+  tapPulseStartMs = performance.now();
+
+  if (!currentStream || !currentStream.getVideoTracks) return;
+  const track = currentStream.getVideoTracks()[0];
+  if (!track || !track.applyConstraints) return;
+
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  const constraint = {};
+
+  if (caps.pointsOfInterest) {
+    constraint.pointsOfInterest = [{ x: mirroredX, y: ny }];
+  }
+  if (caps.focusMode && Array.isArray(caps.focusMode)) {
+    if (caps.focusMode.includes('single-shot')) constraint.focusMode = 'single-shot';
+    else if (caps.focusMode.includes('continuous')) constraint.focusMode = 'continuous';
+  }
+  if (caps.exposureMode && Array.isArray(caps.exposureMode)) {
+    if (caps.exposureMode.includes('continuous')) constraint.exposureMode = 'continuous';
+    else if (caps.exposureMode.includes('single-shot')) constraint.exposureMode = 'single-shot';
+  }
+
+  if (Object.keys(constraint).length > 0) {
+    try {
+      await track.applyConstraints({ advanced: [constraint] });
+    } catch (e) {}
+  }
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (startOverlay.style.display !== 'none') return;
+  triggerAutoFocusAndExposureAtPoint(e.clientX, e.clientY);
+});
+
 function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
     const activeGlitch = updateGlitchState(nowMs);
@@ -1494,6 +1544,19 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
 
     gl.uniform1f(uTorchActive, torchOn ? 1.0 : 0.0);
     gl.uniform1f(uIrFlare, irFlareProgress);
+    let tapPulseVal = 0.0;
+    if (tapPulseStartMs > 0) {
+      const elapsedTap = nowMs - tapPulseStartMs;
+      if (elapsedTap >= 0 && elapsedTap <= TAP_FOCUS_DURATION_MS) {
+        const prog = elapsedTap / TAP_FOCUS_DURATION_MS;
+        tapPulseVal = Math.pow(1.0 - prog, 1.35);
+      } else {
+        tapPulseStartMs = 0;
+      }
+    }
+
+    gl.uniform2f(uTapFocusUV, tapFocusX, 1.0 - tapFocusY);
+    gl.uniform1f(uTapPulse, tapPulseVal);
     gl.uniform1f(uNearProx, smoothedNearProx);
     gl.uniform1f(uGhostMix1, mix1);
     gl.uniform1f(uGhostMix2, mix2);
