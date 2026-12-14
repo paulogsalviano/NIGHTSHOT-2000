@@ -72,8 +72,8 @@ const l16Date = document.getElementById('l16-date');
 let currentStream = null;
 let facingMode = 'environment';
 let torchOn = false;
-let irSweepStartMs = 0;
-const IR_SWEEP_DURATION_MS = 520;
+let irFlareStartMs = 0;
+const IR_FLARE_DURATION_MS = 850;
 let mediaRecorder = null;
 let recordedChunks = [];
 let isRecording = false;
@@ -1270,7 +1270,7 @@ const uThermalMode = gl.getUniformLocation(program, 'u_thermalMode');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
 const uEffectOrient = gl.getUniformLocation(program, 'u_effectOrient');
 const uTorchActive = gl.getUniformLocation(program, 'u_torchActive');
-const uIrSweep = gl.getUniformLocation(program, 'u_irSweep');
+const uIrFlare = gl.getUniformLocation(program, 'u_irFlare');
 
 gl.uniform1i(uImage, 0);
 gl.uniform1i(uGhost1, 1);
@@ -1454,20 +1454,20 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
     gl.uniform1f(uStaticBurst, errState.staticBurst);
     gl.uniform1f(uJitterAmount, errState.jitter);
     gl.uniform1f(uThermalMode, isThermal);
-    let irSweepProgress = 0.0;
-    if (irSweepStartMs > 0) {
-      const elapsedSweep = nowMs - irSweepStartMs;
-      if (elapsedSweep >= 0 && elapsedSweep <= IR_SWEEP_DURATION_MS) {
-        irSweepProgress = elapsedSweep / IR_SWEEP_DURATION_MS;
+    let irFlareProgress = 0.0;
+    if (irFlareStartMs > 0) {
+      const elapsedFlare = nowMs - irFlareStartMs;
+      if (elapsedFlare >= 0 && elapsedFlare <= IR_FLARE_DURATION_MS) {
+        irFlareProgress = elapsedFlare / IR_FLARE_DURATION_MS;
       } else {
-        irSweepStartMs = 0;
+        irFlareStartMs = 0;
       }
     }
 
     gl.uniform1f(uMirror, params.mirror);
     gl.uniform1f(uEffectOrient, isLandscapeHud ? 1.0 : 0.0);
     gl.uniform1f(uTorchActive, torchOn ? 1.0 : 0.0);
-    gl.uniform1f(uIrSweep, irSweepProgress);
+    gl.uniform1f(uIrFlare, irFlareProgress);
     gl.uniform1f(uGhostMix1, mix1);
     gl.uniform1f(uGhostMix2, mix2);
 
@@ -1570,49 +1570,6 @@ function playShutterSound() {
     gain.connect(sharedAudioCtx.destination);
     osc.start();
     osc.stop(sharedAudioCtx.currentTime + 0.075);
-  } catch (e) {}
-}
-
-function playIrChargeSound() {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!sharedAudioCtx) {
-      sharedAudioCtx = new AudioCtx();
-    }
-    if (sharedAudioCtx.state === 'suspended') {
-      sharedAudioCtx.resume();
-    }
-
-    const nowAudio = sharedAudioCtx.currentTime;
-    const oscMain = sharedAudioCtx.createOscillator();
-    const oscHarm = sharedAudioCtx.createOscillator();
-    const gain = sharedAudioCtx.createGain();
-
-    // Zumbido agudo estilo capacitor / emissor IR de Handycam carregando
-    oscMain.type = 'sine';
-    oscMain.frequency.setValueAtTime(3400, nowAudio);
-    oscMain.frequency.exponentialRampToValueAtTime(7600, nowAudio + 0.24);
-    oscMain.frequency.exponentialRampToValueAtTime(6400, nowAudio + 0.46);
-
-    oscHarm.type = 'triangle';
-    oscHarm.frequency.setValueAtTime(5100, nowAudio);
-    oscHarm.frequency.exponentialRampToValueAtTime(10800, nowAudio + 0.26);
-    oscHarm.frequency.exponentialRampToValueAtTime(9200, nowAudio + 0.46);
-
-    gain.gain.setValueAtTime(0.001, nowAudio);
-    gain.gain.linearRampToValueAtTime(0.075, nowAudio + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.028, nowAudio + 0.28);
-    gain.gain.exponentialRampToValueAtTime(0.0008, nowAudio + 0.48);
-
-    oscMain.connect(gain);
-    oscHarm.connect(gain);
-    gain.connect(sharedAudioCtx.destination);
-
-    oscMain.start(nowAudio);
-    oscHarm.start(nowAudio);
-    oscMain.stop(nowAudio + 0.49);
-    oscHarm.stop(nowAudio + 0.49);
   } catch (e) {}
 }
 
@@ -1874,15 +1831,14 @@ btnFlash.addEventListener('click', async () => {
   if (ok) {
     torchOn = desiredState;
     if (torchOn) {
-      irSweepStartMs = performance.now();
-      playIrChargeSound();
+      irFlareStartMs = performance.now();
     } else {
-      irSweepStartMs = 0;
+      irFlareStartMs = 0;
     }
     updateFlashUI(true);
   } else {
     torchOn = false;
-    irSweepStartMs = 0;
+    irFlareStartMs = 0;
     btnFlash.textContent = 'IR: N/A';
   }
 });

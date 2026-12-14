@@ -33,7 +33,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_mirror;        // 1.0 = câmera frontal, 0.0 = traseira
   uniform float u_effectOrient;  // 0.0 = vertical (9:16), 1.0 = horizontal (16:9)
   uniform float u_torchActive;   // 1.0 quando a lanterna/IR real ligou
-  uniform float u_irSweep;       // 0.0 -> 1.0 varredura CRT momentânea ao ligar IR
+  uniform float u_irFlare;       // 0.0 -> 1.0 estouro de luz + adaptação de exposição do sensor ao ligar IR
 
   varying vec2 v_texCoord;
 
@@ -331,17 +331,18 @@ const FRAGMENT_SHADER_SOURCE = `
       greenPhosphor.g = lumVec.g * 1.14;
       greenPhosphor.b = lumVec.b * 0.14 + (lumVec.b - lumVec.g) * 0.50;
 
-      float effectiveNight = u_torchActive > 0.5 ? max(u_nightLevel, 0.78) : u_nightLevel;
-      outputColor = mix(neutralIR, greenPhosphor, effectiveNight);
+      // Mantém 100% do controle manual do slider NIGHT MODE mesmo com o IR ligado
+      outputColor = mix(neutralIR, greenPhosphor, u_nightLevel);
 
       if (u_torchActive > 0.5) {
-        // Brilho pálido esverdeado no centro do feixe IR
+        // Brilho pálido no centro do feixe IR respeitando a cor escolhida no slider NIGHT MODE
         float centerGlow = irBeamMask * smoothstep(0.45, 0.95, lumVec.g);
-        outputColor += vec3(0.08, 0.24, 0.10) * centerGlow;
+        vec3 irGlowTint = mix(vec3(0.18, 0.19, 0.18), vec3(0.08, 0.24, 0.10), u_nightLevel);
+        outputColor += irGlowTint * centerGlow;
       }
 
       float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.5, 0.0, 1.0);
-      vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), effectiveNight);
+      vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
       outputColor = mix(outputColor, blownHighlight, bloomCore * 0.82);
     }
 
@@ -401,22 +402,37 @@ const FRAGMENT_SHADER_SOURCE = `
     float scanline = (1.0 - scanlineWave) * (0.015 + u_grain * 0.02 + crtBoost);
     outputColor -= scanline;
 
-    // Varredura CRT momentânea atravessando a tela inteira somente ao ligar o IR
-    if (u_irSweep > 0.001 && u_irSweep < 0.999) {
-      float sweepPos = 1.0 - u_irSweep;
-      float distSweep = abs(screenFxUV.y - sweepPos);
-      float mainBeam = exp(-pow(distSweep / 0.055, 2.0));
-      float trailBeam = smoothstep(0.24, 0.0, screenFxUV.y - sweepPos) * step(sweepPos, screenFxUV.y);
-      float crtRaster = 0.5 + 0.5 * sin(screenFxUV.y * 420.0 * 3.14159);
-      float envelope = sin(u_irSweep * 3.14159);
+    // Estouro de luz + adaptação automática de íris/ganho do sensor CCD ao ligar o IR
+    if (u_irFlare > 0.001 && u_irFlare < 0.999) {
+      // Pico rápido de superexposição (0.0 -> 0.18) seguido de acomodação gradual do sensor (0.18 -> 1.0)
+      float attack = smoothstep(0.0, 0.14, u_irFlare);
+      float decay = pow(clamp(1.0 - (u_irFlare - 0.14) / 0.86, 0.0, 1.0), 1.85);
+      float flarePulse = (u_irFlare < 0.14) ? attack : decay;
 
-      vec3 sweepTint = u_thermalMode > 0.5
-        ? vec3(1.0, 0.55, 0.90)
-        : vec3(0.62, 1.0, 0.72);
+      // Halo radial central como se tivesse apontado para uma lâmpada forte
+      float radialDist = length(vec2(centered.x, centered.y / max(aspect, 0.5)));
+      float lampCore = exp(-pow(radialDist / mix(0.45, 1.25, flarePulse), 2.0));
+      float haloSpread = exp(-pow(radialDist / 1.15, 2.0));
 
-      float sweepStrength = (mainBeam * 0.78 + trailBeam * 0.32 * crtRaster) * envelope;
-      outputColor += sweepTint * sweepStrength;
-      outputColor -= (1.0 - crtRaster) * 0.16 * envelope;
+      // Leve streak anamórfico horizontal de sensor CCD saturado
+      float streakY = exp(-pow(screenFxUV.y - 0.5, 2.0) / 0.0045);
+      float streakX = exp(-pow(screenFxUV.x - 0.5, 2.0) / 0.38);
+      float ccdStreak = streakY * streakX * flarePulse * 0.45;
+
+      // Saturação branca/esverdeada dos tons claros antes da íris fechar
+      float highlightWash = smoothstep(0.15, 0.85, max(max(outputColor.r, outputColor.g), outputColor.b));
+      float overexposeAmt = flarePulse * (0.62 + haloSpread * 0.45 + highlightWash * 0.38);
+
+      vec3 flareColor = u_thermalMode > 0.5
+        ? vec3(1.0, 0.88, 0.96)
+        : mix(vec3(0.98, 1.0, 0.99), vec3(0.84, 1.0, 0.88), u_nightLevel);
+
+      outputColor = mix(outputColor, flareColor, clamp(overexposeAmt, 0.0, 0.94));
+      outputColor += flareColor * (lampCore * flarePulse * 0.55 + ccdStreak);
+
+      // Fase intermediária de auto-íris fechando (sensor compensa o excesso de luz e estabiliza)
+      float irisDip = sin(clamp((u_irFlare - 0.25) / 0.75, 0.0, 1.0) * 3.14159) * 0.18;
+      outputColor *= (1.0 - irisDip);
     }
 
     // Vinheta suave + reflexo curvo sutil do vidro da lente
