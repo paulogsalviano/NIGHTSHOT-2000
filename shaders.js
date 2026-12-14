@@ -35,8 +35,8 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_torchActive;   // 1.0 quando a lanterna/IR real ligou
   uniform float u_irFlare;       // 0.0 -> 1.0 estouro de luz + adaptação de exposição do sensor ao ligar IR
   uniform float u_nearProx;      // 0.0 -> 1.0 proximidade estimada de objeto no centro
-  uniform vec2 u_tapFocusUV;     // (0.0 -> 1.0) ponto tocado no visor para foco e exposição automáticos
-  uniform float u_tapPulse;      // 0.0 -> 1.0 intensidade/transição automática do toque no visor
+  uniform vec2 u_tapFocusUV;     // (0.0 -> 1.0) coordenada no visor onde o usuário tocou
+  uniform float u_tapPulse;      // 0.0 -> 1.0 intensidade ativa da adaptação automática no toque
 
   varying vec2 v_texCoord;
 
@@ -245,32 +245,32 @@ const FRAGMENT_SHADER_SOURCE = `
       baseSample = texture2D(u_image, clampedUV).rgb * frameFlicker;
     }
 
-    // Adaptação automática de foco e exposição na área tocada
+    // Adaptação automática de foco e exposição na área tocada no visor
     float tapDist = length((v_texCoord - u_tapFocusUV) * vec2(aspect, 1.0));
-    float focusZone = 1.0 - smoothstep(0.06, 0.34, tapDist);
-    float autoFocusAmt = u_tapPulse * (1.0 - focusZone);
+    float focusZone = 1.0 - smoothstep(0.05, 0.30, tapDist);
+    float outsideFocus = (1.0 - focusZone) * u_tapPulse;
 
-    if (autoFocusAmt > 0.005) {
-      float dofStep = autoFocusAmt * 0.0034;
+    if (outsideFocus > 0.005) {
+      float dofStep = outsideFocus * 0.0042;
       vec3 softNeigh = (
         texture2D(u_image, clamp(clampedUV + vec2( dofStep, 0.0), 0.003, 0.997)).rgb +
         texture2D(u_image, clamp(clampedUV + vec2(-dofStep, 0.0), 0.003, 0.997)).rgb +
         texture2D(u_image, clamp(clampedUV + vec2(0.0,  dofStep), 0.003, 0.997)).rgb +
         texture2D(u_image, clamp(clampedUV + vec2(0.0, -dofStep), 0.003, 0.997)).rgb
       ) * 0.25;
-      baseSample = mix(baseSample, softNeigh * frameFlicker, autoFocusAmt * 0.65);
+      baseSample = mix(baseSample, softNeigh * frameFlicker, outsideFocus * 0.72);
     }
 
-    if (u_tapPulse > 0.01 && focusZone > 0.05) {
+    if (u_tapPulse > 0.01 && focusZone > 0.02) {
       vec3 cSharp = texture2D(u_image, clampedUV).rgb;
       vec3 cCross = (
-        texture2D(u_image, clamp(clampedUV + vec2( 0.0016, 0.0), 0.003, 0.997)).rgb +
-        texture2D(u_image, clamp(clampedUV + vec2(-0.0016, 0.0), 0.003, 0.997)).rgb +
-        texture2D(u_image, clamp(clampedUV + vec2(0.0,  0.0016), 0.003, 0.997)).rgb +
-        texture2D(u_image, clamp(clampedUV + vec2(0.0, -0.0016), 0.003, 0.997)).rgb
+        texture2D(u_image, clamp(clampedUV + vec2( 0.0018, 0.0), 0.003, 0.997)).rgb +
+        texture2D(u_image, clamp(clampedUV + vec2(-0.0018, 0.0), 0.003, 0.997)).rgb +
+        texture2D(u_image, clamp(clampedUV + vec2(0.0,  0.0018), 0.003, 0.997)).rgb +
+        texture2D(u_image, clamp(clampedUV + vec2(0.0, -0.0018), 0.003, 0.997)).rgb
       ) * 0.25;
-      vec3 highPass = cSharp - cCross;
-      baseSample += highPass * focusZone * u_tapPulse * 0.55;
+      vec3 detailBoost = cSharp - cCross;
+      baseSample += detailBoost * focusZone * u_tapPulse * 0.68;
     }
 
     // Quadros fantasmas: no modo STEP (filme queimado) ou no LOOP ping-pong do JITTER
@@ -314,13 +314,19 @@ const FRAGMENT_SHADER_SOURCE = `
 
     vec3 rawRGB = baseSample + bloomAccum * (u_bloom * 2.9);
 
-    // Exposição automática baseada na luminosidade do ponto tocado
+    // Exposição automática adaptada à luminosidade da área tocada no visor
     if (u_tapPulse > 0.01) {
       vec2 tapSampleUV = clamp(getAspectCorrectedUV(u_tapFocusUV), 0.004, 0.996);
-      vec3 tapCol = texture2D(u_image, tapSampleUV).rgb;
+      vec3 tapCol = (
+        texture2D(u_image, tapSampleUV).rgb +
+        texture2D(u_image, clamp(tapSampleUV + vec2( 0.015,  0.0), 0.004, 0.996)).rgb +
+        texture2D(u_image, clamp(tapSampleUV + vec2(-0.015,  0.0), 0.004, 0.996)).rgb +
+        texture2D(u_image, clamp(tapSampleUV + vec2( 0.0,  0.015), 0.004, 0.996)).rgb +
+        texture2D(u_image, clamp(tapSampleUV + vec2( 0.0, -0.015), 0.004, 0.996)).rgb
+      ) * 0.2;
       float tapLum = dot(tapCol, vec3(0.299, 0.587, 0.114));
-      float targetGain = clamp(0.62 / max(tapLum + 0.14, 0.18), 0.72, 1.45);
-      float localAeGain = mix(1.0, targetGain, u_tapPulse * mix(0.45, 1.0, focusZone));
+      float targetGain = clamp(0.58 / max(tapLum + 0.10, 0.14), 0.55, 1.85);
+      float localAeGain = mix(1.0, targetGain, u_tapPulse * mix(0.35, 1.0, focusZone));
       rawRGB *= localAeGain;
     }
 

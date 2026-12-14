@@ -137,7 +137,7 @@ let activePreviewId = null;
   }, { passive: false });
 })();
 
-const CAPTURE_MODES = ['std', 'step', 'err', 'trm', 'trk'];
+const CAPTURE_MODES = ['std', 'step', 'err', 'trm'];
 let lastStepDrawMs = 0;
 let lastErrFrameDropMs = 0;
 
@@ -166,7 +166,7 @@ function randomDurationMs(minSec = 0.1, maxSec = 4.0) {
   return (minSec + Math.random() * (maxSec - minSec)) * 1000;
 }
 
-const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v12';
+const SETTINGS_STORAGE_KEY = 'nightshot_2000_settings_v13';
 
 const DEFAULT_SETTINGS = {
   nightLevel: 0.85,
@@ -488,7 +488,7 @@ function updateOrientationUI() {
 }
 
 function updateModeUI() {
-  btnMode.classList.remove('mode-step', 'mode-err', 'mode-trm', 'mode-trk');
+  btnMode.classList.remove('mode-step', 'mode-err', 'mode-trm');
   if (currentMode === 'step') {
     btnMode.textContent = 'MODE: STEP';
     btnMode.classList.add('mode-step');
@@ -506,16 +506,7 @@ function updateModeUI() {
     hudIrTag.textContent = 'THERMAL [IR-PRV]';
     resetGhostFrames();
     clearOsdTexture();
-  } else if (currentMode === 'trk') {
-    btnMode.textContent = 'MODE: TRK';
-    btnMode.classList.add('mode-trk');
-    hudIrTag.textContent = 'HUMAN-TRK [AI]';
-    resetGhostFrames();
-    lastOsdSignature = 'trk_active';
-    if (window.HumanTracker) {
-      window.HumanTracker.reset();
-      window.HumanTracker.warmup();
-    }
+
   } else {
     btnMode.textContent = 'MODE: STD';
     hudIrTag.textContent = 'NIGHTSHOT [IR]';
@@ -599,9 +590,7 @@ function updateErrDirector(nowMs) {
       errDirector.activeEffect = null;
       errDirector.intensity = 0.0;
     }
-    if (currentMode !== 'trk') {
-      clearOsdTexture();
-    }
+    clearOsdTexture();
     return { staticBurst: 0.0, jitter: 0.0, loopPhase: 0.0, frameDropActive: false };
   }
 
@@ -1405,30 +1394,60 @@ function pushGhostFrameFromCanvas() {
 
 let tapFocusX = 0.5;
 let tapFocusY = 0.5;
-let tapPulseStartMs = 0;
-const TAP_FOCUS_DURATION_MS = 1400;
+let tapActive = false;
+
+function getContainedCanvasUV(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+
+  const boxAspect = rect.width / rect.height;
+  const targetAspect = (canvas.width || 9) / Math.max(1, canvas.height || 16);
+
+  let drawW = rect.width;
+  let drawH = rect.height;
+  let offsetX = rect.left;
+  let offsetY = rect.top;
+
+  if (boxAspect > targetAspect) {
+    drawW = rect.height * targetAspect;
+    offsetX = rect.left + (rect.width - drawW) * 0.5;
+  } else {
+    drawH = rect.width / targetAspect;
+    offsetY = rect.top + (rect.height - drawH) * 0.5;
+  }
+
+  const u = (clientX - offsetX) / Math.max(1, drawW);
+  const vTopDown = (clientY - offsetY) / Math.max(1, drawH);
+
+  if (u < 0 || u > 1 || vTopDown < 0 || vTopDown > 1) {
+    return null;
+  }
+
+  return {
+    u: Math.min(0.96, Math.max(0.04, u)),
+    vTopDown: Math.min(0.96, Math.max(0.04, vTopDown)),
+    vGL: Math.min(0.96, Math.max(0.04, 1.0 - vTopDown))
+  };
+}
 
 async function triggerAutoFocusAndExposureAtPoint(clientX, clientY) {
-  const rect = canvas.getBoundingClientRect();
-  if (!rect || rect.width <= 0 || rect.height <= 0) return;
+  const pt = getContainedCanvasUV(clientX, clientY);
+  if (!pt) return;
 
-  const nx = Math.min(0.95, Math.max(0.05, (clientX - rect.left) / rect.width));
-  const ny = Math.min(0.95, Math.max(0.05, (clientY - rect.top) / rect.height));
-  const mirroredX = params.mirror > 0.5 ? (1.0 - nx) : nx;
-
-  tapFocusX = nx;
-  tapFocusY = ny;
-  tapPulseStartMs = performance.now();
+  tapFocusX = pt.u;
+  tapFocusY = pt.vGL;
+  tapActive = true;
 
   if (!currentStream || !currentStream.getVideoTracks) return;
   const track = currentStream.getVideoTracks()[0];
   if (!track || !track.applyConstraints) return;
 
+  const mirroredPoiX = params.mirror > 0.5 ? (1.0 - pt.u) : pt.u;
   const caps = track.getCapabilities ? track.getCapabilities() : {};
   const constraint = {};
 
   if (caps.pointsOfInterest) {
-    constraint.pointsOfInterest = [{ x: mirroredX, y: ny }];
+    constraint.pointsOfInterest = [{ x: mirroredPoiX, y: pt.vTopDown }];
   }
   if (caps.focusMode && Array.isArray(caps.focusMode)) {
     if (caps.focusMode.includes('single-shot')) constraint.focusMode = 'single-shot';
@@ -1455,10 +1474,6 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
   if (video.readyState >= video.HAVE_CURRENT_DATA) {
     const activeGlitch = updateGlitchState(nowMs);
     const errState = updateErrDirector(nowMs);
-    if (currentMode === 'trk' && window.HumanTracker) {
-      lastOsdSignature = 'trk_active';
-      window.HumanTracker.updateAndRender(video, osdCanvas, osdCtx, uploadOsdCanvas, nowMs, params, isLandscapeHud);
-    }
     const isStep = currentMode === 'step';
     const isJitterLoop = currentMode === 'err' && errState.jitter > 0.001;
     const isThermal = currentMode === 'trm' ? 1.0 : 0.0;
@@ -1544,19 +1559,8 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
 
     gl.uniform1f(uTorchActive, torchOn ? 1.0 : 0.0);
     gl.uniform1f(uIrFlare, irFlareProgress);
-    let tapPulseVal = 0.0;
-    if (tapPulseStartMs > 0) {
-      const elapsedTap = nowMs - tapPulseStartMs;
-      if (elapsedTap >= 0 && elapsedTap <= TAP_FOCUS_DURATION_MS) {
-        const prog = elapsedTap / TAP_FOCUS_DURATION_MS;
-        tapPulseVal = Math.pow(1.0 - prog, 1.35);
-      } else {
-        tapPulseStartMs = 0;
-      }
-    }
-
-    gl.uniform2f(uTapFocusUV, tapFocusX, 1.0 - tapFocusY);
-    gl.uniform1f(uTapPulse, tapPulseVal);
+    gl.uniform2f(uTapFocusUV, tapFocusX, tapFocusY);
+    gl.uniform1f(uTapPulse, tapActive ? 1.0 : 0.0);
     gl.uniform1f(uNearProx, smoothedNearProx);
     gl.uniform1f(uGhostMix1, mix1);
     gl.uniform1f(uGhostMix2, mix2);
@@ -1586,7 +1590,7 @@ function render(nowMs = performance.now()) {
     if (curTime !== lastFreezeCheckTime) {
       lastFreezeCheckTime = curTime;
       lastFreezeAdvanceMs = nowMs;
-    } else if (lastFreezeAdvanceMs > 0 && (nowMs - lastFreezeAdvanceMs > 4500) && currentMode !== 'err' && currentMode !== 'trk') {
+    } else if (lastFreezeAdvanceMs > 0 && (nowMs - lastFreezeAdvanceMs > 4500) && currentMode !== 'err') {
       showPowerOnRecoveryOverlay();
     }
   }
