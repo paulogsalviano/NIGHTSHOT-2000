@@ -3,30 +3,19 @@
 // ==========================================
 (function initHumanTrackerModule() {
   const trackerState = {
-    engine: 'fast-vision', // 'fast-vision' | 'native-face' | 'mediapipe'
+    engine: 'human-vision', // 'mediapipe' | 'native-face' | 'human-vision'
     detector: null,
     initStarted: false,
     lastInferMs: 0,
     inferIntervalMs: 55, // ~18 Hz para resposta rápida
     isInferring: false,
     lastHudDrawMs: 0,
-    hudDrawIntervalMs: 28, // Atualização fluida do overlay
+    hudDrawIntervalMs: 28,
     tracks: [],
     nextTrackId: 1,
     prevGray: null,
     scanCanvas: document.createElement('canvas'),
-    scanCtx: null,
-    glitchState: {
-      active: false,
-      untilMs: 0,
-      nextMs: 0,
-      shiftX: 0,
-      shiftY: 0,
-      scaleJit: 1.0,
-      splitBoxes: false,
-      labelCorrupt: false,
-      dropoutHitbox: false
-    }
+    scanCtx: null
   };
 
   trackerState.scanCanvas.width = 108;
@@ -82,7 +71,7 @@
             modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite',
             delegate: 'GPU'
           },
-          scoreThreshold: 0.45,
+          scoreThreshold: 0.48,
           maxResults: 4,
           categoryAllowlist: ['person'],
           runningMode: 'VIDEO'
@@ -128,11 +117,9 @@
     };
   }
 
-  // Estima distância relativa a partir do tamanho normalizado da caixa no frame
-  function estimateDistanceFromNormBox(nw, nh, canvasW, canvasH) {
+  function estimateDistanceFromNormBox(nw, nh) {
     const areaRatio = Math.max(0.004, nw * nh);
     const diagRatio = Math.hypot(nw, nh);
-    // Próximo ~ 0.15m - 0.7m (prox ~ 1.0), longe ~ 3.5m+ (prox ~ 0.05)
     const rawProx = Math.min(1.0, Math.max(0.04, Math.pow(areaRatio / 0.22, 0.52) * 0.72 + (diagRatio / 0.95) * 0.35));
     const metersEst = Math.max(0.3, Math.min(6.0, 0.65 / Math.pow(rawProx, 0.75)));
     let zone = 'MID';
@@ -145,7 +132,8 @@
     };
   }
 
-  function detectFastUpperBody(videoEl) {
+  // Fallback humano: exige proporção compatível com cabeça/ombros/peitoral + movimento coerente
+  function detectHumanUpperBodyFallback(videoEl) {
     const w = trackerState.scanCanvas.width;
     const h = trackerState.scanCanvas.height;
     const ctx = trackerState.scanCtx;
@@ -163,21 +151,21 @@
     }
 
     const prev = trackerState.prevGray;
-    const maxScanY = Math.floor(h * 0.80);
+    const maxScanY = Math.floor(h * 0.78);
     let sumX = 0, sumY = 0, weightSum = 0;
     let minX = w, maxX = 0, minY = maxScanY, maxY = 0;
     let hits = 0;
 
-    for (let y = 4; y < maxScanY; y += 2) {
-      for (let x = 4; x < w - 4; x += 2) {
+    for (let y = 6; y < maxScanY; y += 2) {
+      for (let x = 6; x < w - 6; x += 2) {
         const idx = y * w + x;
         const diff = Math.abs(gray[idx] - prev[idx]);
         const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
         const gy = Math.abs(gray[idx + w] - gray[idx - w]);
         const edge = gx + gy;
 
-        if (diff > 0.055 || (diff > 0.028 && edge > 0.12)) {
-          const wt = diff * 2.4 + edge * 0.55;
+        if (diff > 0.085 && edge > 0.10) {
+          const wt = diff * 2.2 + edge * 0.4;
           sumX += x * wt;
           sumY += y * wt;
           weightSum += wt;
@@ -190,26 +178,33 @@
       }
     }
 
-    // Decaimento rápido do fundo para não deixar rastro fantasma
     for (let i = 0; i < gray.length; i++) {
-      prev[i] = prev[i] * 0.52 + gray[i] * 0.48;
+      prev[i] = prev[i] * 0.50 + gray[i] * 0.50;
     }
 
-    if (hits < 8 || weightSum <= 0.08) {
+    const spanW = maxX - minX;
+    const spanH = maxY - minY;
+    // Rejeita ruído difuso de tela inteira ou manchas minúsculas sem forma de busto/cabeça
+    if (hits < 24 || weightSum <= 0.4 || spanW < 18 || spanH < 20 || spanW > w * 0.85) {
+      return [];
+    }
+
+    const ratio = spanH / Math.max(1, spanW);
+    if (ratio < 0.45 || ratio > 2.8) {
       return [];
     }
 
     const cx = sumX / weightSum;
-    const rawTop = Math.max(4, minY - 5);
-    const rawSpanW = Math.max(20, Math.min(w * 0.72, (maxX - minX) * 1.15));
-    const upperH = Math.max(24, Math.min(h * 0.48, Math.max((maxY - rawTop) * 0.82, rawSpanW * 0.92)));
+    const rawTop = Math.max(4, minY - 4);
+    const rawSpanW = Math.max(22, Math.min(w * 0.65, spanW * 1.1));
+    const upperH = Math.max(24, Math.min(h * 0.45, Math.max(spanH * 0.78, rawSpanW * 0.88)));
 
     const nx = Math.max(0.02, (cx - rawSpanW * 0.5) / w);
     const ny = Math.max(0.02, rawTop / h);
     const nw = Math.min(0.96 - nx, rawSpanW / w);
     const nh = Math.min(0.96 - ny, upperH / h);
 
-    const score = Math.min(0.94, 0.62 + (hits / 220) * 0.32);
+    const score = Math.min(0.90, 0.55 + (hits / 320) * 0.35);
     return [{ nx, ny, nw, nh, score }];
   }
 
@@ -262,7 +257,7 @@
       const right = Math.min(canvasW - 8, Math.max(p1.x, p2.x));
       const top = Math.max(8, Math.min(p1.y, p2.y));
       const bottom = Math.min(canvasH - 8, Math.max(p1.y, p2.y));
-      const distInfo = estimateDistanceFromNormBox(b.nw, b.nh, canvasW, canvasH);
+      const distInfo = estimateDistanceFromNormBox(b.nw, b.nh);
       return {
         tx: left,
         ty: top,
@@ -273,7 +268,7 @@
         meters: distInfo.meters,
         zone: distInfo.zone
       };
-    }).filter(b => b.tw > 20 && b.th > 20);
+    }).filter(b => b.tw > 22 && b.th > 22);
 
     const used = new Set();
     mapped.forEach(det => {
@@ -334,16 +329,14 @@
       }
     });
 
-    // Remove rápido quando não há mais detecção (evita hitbox fantasma parada na tela)
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 165);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 130);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
     }
   }
 
   function stepTrackPhysics(nowMs) {
-    // Apaga imediatamente tracks vencidos mesmo entre ciclos de inferência
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 165);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 130);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
       return;
@@ -351,53 +344,15 @@
 
     for (let i = 0; i < trackerState.tracks.length; i++) {
       const tr = trackerState.tracks[i];
-      // Resposta rápida com antecipação leve de velocidade
       const predX = tr.tx + (tr.vx || 0) * 0.35;
       const predY = tr.ty + (tr.vy || 0) * 0.35;
-      const lerpFactor = 0.78;
-      tr.x += (predX - tr.x) * lerpFactor;
-      tr.y += (predY - tr.y) * lerpFactor;
+      tr.x += (predX - tr.x) * 0.78;
+      tr.y += (predY - tr.y) * 0.78;
       tr.w += (tr.tw - tr.w) * 0.75;
       tr.h += (tr.th - tr.h) * 0.75;
       tr.vx *= 0.82;
       tr.vy *= 0.82;
     }
-  }
-
-  function updateTrackerGlitches(nowMs) {
-    const g = trackerState.glitchState;
-    if (g.nextMs === 0) {
-      g.nextMs = nowMs + 750 + Math.random() * 1400;
-    }
-
-    if (g.active) {
-      if (nowMs >= g.untilMs) {
-        g.active = false;
-        g.shiftX = 0;
-        g.shiftY = 0;
-        g.scaleJit = 1.0;
-        g.splitBoxes = false;
-        g.labelCorrupt = false;
-        g.dropoutHitbox = false;
-        g.nextMs = nowMs + 650 + Math.random() * 1650;
-      } else {
-        // Micro-tremor durante o glitch ativo
-        g.shiftX = (Math.random() - 0.5) * 34;
-        g.shiftY = (Math.random() - 0.5) * 18;
-        g.scaleJit = 0.86 + Math.random() * 0.28;
-      }
-    } else if (nowMs >= g.nextMs) {
-      g.active = true;
-      g.untilMs = nowMs + 70 + Math.random() * 170;
-      g.shiftX = (Math.random() - 0.5) * 36;
-      g.shiftY = (Math.random() - 0.5) * 20;
-      g.scaleJit = 0.85 + Math.random() * 0.30;
-      const roll = Math.random();
-      g.splitBoxes = roll < 0.35;
-      g.labelCorrupt = roll >= 0.35 && roll < 0.70;
-      g.dropoutHitbox = roll >= 0.70;
-    }
-    return g;
   }
 
   async function runInferenceStep(videoEl, nowMs, canvasW, canvasH, params) {
@@ -417,7 +372,7 @@
         const faces = await trackerState.detector.detect(videoEl);
         for (let i = 0; i < faces.length; i++) {
           const bb = faces[i].boundingBox;
-          if (bb) {
+          if (bb && bb.width > 8 && bb.height > 8) {
             boxes.push({
               ...expandFaceToUpperChest(bb.x / vw, bb.y / vh, bb.width / vw, bb.height / vh),
               score: 0.94
@@ -434,18 +389,19 @@
           const d = list[i];
           const bb = d.boundingBox;
           const cat = d.categories && d.categories[0];
-          if (bb && (!cat || cat.categoryName === 'person')) {
+          if (bb && (!cat || cat.categoryName === 'person') && (cat ? cat.score >= 0.48 : true)) {
             const cropped = cropToUpperChest(bb.originX / sw, bb.originY / sh, bb.width / sw, bb.height / sh);
             boxes.push({ ...cropped, score: cat ? cat.score : 0.88 });
           }
         }
       } else {
-        boxes = detectFastUpperBody(videoEl);
+        boxes = detectHumanUpperBodyFallback(videoEl);
       }
 
       updateTracks(boxes, nowMs, canvasW, canvasH, vw, vh, params);
     } catch (e) {
-      trackerState.engine = 'fast-vision';
+      trackerState.engine = 'human-vision';
+      trackerState.tracks = [];
     } finally {
       trackerState.isInferring = false;
     }
@@ -454,9 +410,8 @@
   function renderHitboxesOverlay(ctx, w, h, nowMs, landscape) {
     ctx.clearRect(0, 0, w, h);
     stepTrackPhysics(nowMs);
-    const glt = updateTrackerGlitches(nowMs);
 
-    // Só exibe hitbox quando há alvo detectado (nunca fica fixa quando não há detecção)
+    // Só desenha se houver humano/rosto/busto detectado
     if (trackerState.tracks.length === 0) {
       return;
     }
@@ -467,12 +422,9 @@
     ctx.font = `bold ${statusFont}px "Courier New", Courier, monospace`;
     ctx.shadowColor = 'rgba(0, 0, 0, 0.95)';
     ctx.shadowBlur = 4;
+    ctx.fillStyle = '#4dff73';
 
-    let statusText = glt.active && glt.labelCorrupt
-      ? `TRK: ERR_SYNC//${trackerState.tracks.length}`
-      : `TRK: ${trackerState.tracks.length} LOCKED`;
-    ctx.fillStyle = glt.active ? '#ff9c42' : '#4dff73';
-
+    const statusText = `TRK: ${trackerState.tracks.length} LOCKED`;
     if (landscape) {
       const hudW = h * 0.92;
       const hudH = hudW * (9 / 16);
@@ -491,12 +443,6 @@
 
     for (let i = 0; i < trackerState.tracks.length; i++) {
       const tr = trackerState.tracks[i];
-
-      // Falha intermitente pontual (flicker/dropout)
-      if (glt.active && glt.dropoutHitbox && Math.random() < 0.65) {
-        continue;
-      }
-
       const isNear = tr.zone === 'NEAR';
       const isFar = tr.zone === 'FAR';
       const isLocked = tr.lockFrames >= 2;
@@ -504,28 +450,17 @@
       let mainColor = isLocked ? '#4dff73' : '#ffd24d';
       if (isNear) mainColor = '#66ff99';
       else if (isFar) mainColor = '#52d6ff';
-      if (glt.active) mainColor = '#ff9c42';
 
-      // Ajusta escala e espessura conforme distância (mais perto = mais grosso e detalhado; mais longe = mais fino)
       const distScale = 0.78 + (tr.prox || 0.5) * 0.44;
-      const jitScale = glt.active ? glt.scaleJit : 1.0;
-      const jx = glt.active ? glt.shiftX : 0;
-      const jy = glt.active ? glt.shiftY : 0;
-
-      const baseCx = tr.x + tr.w * 0.5 + jx;
-      const baseCy = tr.y + tr.h * 0.5 + jy;
-      const bw = Math.max(24, Math.round(tr.w * jitScale));
-      const bh = Math.max(24, Math.round(tr.h * jitScale));
-      const x = Math.round(baseCx - bw * 0.5);
-      const y = Math.round(baseCy - bh * 0.5);
+      const bw = Math.max(24, Math.round(tr.w));
+      const bh = Math.max(24, Math.round(tr.h));
+      const x = Math.round(tr.x);
+      const y = Math.round(tr.y);
 
       const thickStroke = Math.max(3.5, Math.round(w * 0.0068 * distScale));
       const outlineStroke = thickStroke + 3.0;
 
-      // Preenchimento e moldura ajustados à distância
-      ctx.fillStyle = glt.active
-        ? 'rgba(255, 156, 66, 0.14)'
-        : (isNear ? 'rgba(77, 255, 115, 0.15)' : 'rgba(77, 255, 115, 0.08)');
+      ctx.fillStyle = isNear ? 'rgba(77, 255, 115, 0.14)' : 'rgba(77, 255, 115, 0.08)';
       ctx.fillRect(x, y, bw, bh);
 
       ctx.lineJoin = 'miter';
@@ -538,7 +473,6 @@
       ctx.lineWidth = Math.max(1.5, 2.2 * distScale);
       ctx.strokeRect(x, y, bw, bh);
 
-      // Marcadores de distância nas laterais quando perto ou médio
       if (!isFar) {
         const tickLen = Math.max(6, Math.round(Math.min(bw, bh) * 0.11));
         ctx.strokeStyle = mainColor;
@@ -553,43 +487,33 @@
 
       const cLen = Math.max(14, Math.round(Math.min(bw, bh) * (0.18 + (tr.prox || 0.5) * 0.10)));
 
-      const drawCorners = (ox, oy, cw, ch) => {
+      const drawCorners = () => {
         ctx.beginPath();
-        ctx.moveTo(ox, oy + cLen);
-        ctx.lineTo(ox, oy);
-        ctx.lineTo(ox + cLen, oy);
-        ctx.moveTo(ox + cw - cLen, oy);
-        ctx.lineTo(ox + cw, oy);
-        ctx.lineTo(ox + cw, oy + cLen);
-        ctx.moveTo(ox, oy + ch - cLen);
-        ctx.lineTo(ox, oy + ch);
-        ctx.lineTo(ox + cLen, oy + ch);
-        ctx.moveTo(ox + cw - cLen, oy + ch);
-        ctx.lineTo(ox + cw, oy + ch);
-        ctx.lineTo(ox + cw, oy + ch - cLen);
+        ctx.moveTo(x, y + cLen);
+        ctx.lineTo(x, y);
+        ctx.lineTo(x + cLen, y);
+        ctx.moveTo(x + bw - cLen, y);
+        ctx.lineTo(x + bw, y);
+        ctx.lineTo(x + bw, y + cLen);
+        ctx.moveTo(x, y + bh - cLen);
+        ctx.lineTo(x, y + bh);
+        ctx.lineTo(x + cLen, y + bh);
+        ctx.moveTo(x + bw - cLen, y + bh);
+        ctx.lineTo(x + bw, y + bh);
+        ctx.lineTo(x + bw, y + bh - cLen);
         ctx.stroke();
       };
 
       ctx.shadowBlur = 0;
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.90)';
       ctx.lineWidth = outlineStroke;
-      drawCorners(x, y, bw, bh);
+      drawCorners();
 
-      ctx.shadowColor = glt.active ? 'rgba(255, 156, 66, 0.85)' : 'rgba(77, 255, 115, 0.85)';
+      ctx.shadowColor = 'rgba(77, 255, 115, 0.85)';
       ctx.shadowBlur = 8;
       ctx.strokeStyle = mainColor;
       ctx.lineWidth = thickStroke;
-      drawCorners(x, y, bw, bh);
-
-      // Glitch de caixa duplicada / desalinhada
-      if (glt.active && glt.splitBoxes) {
-        const gx = x + Math.round((Math.random() - 0.5) * 28);
-        const gy = y + Math.round((Math.random() - 0.5) * 16);
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(255, 65, 95, 0.85)';
-        ctx.lineWidth = Math.max(2, thickStroke * 0.7);
-        drawCorners(gx, gy, bw, bh);
-      }
+      drawCorners();
 
       const cx = Math.round(x + bw * 0.5);
       const cy = Math.round(y + bh * 0.46);
@@ -617,9 +541,7 @@
       const pct = Math.round((tr.score || 0.85) * 100);
       const idStr = String(tr.id).padStart(2, '0');
       const distTag = `${tr.meters.toFixed(1)}M[${tr.zone}]`;
-      const label = (glt.active && glt.labelCorrupt)
-        ? `ID:${idStr} ??% ${distTag}`
-        : `ID:${idStr} ${pct}% ${distTag}`;
+      const label = `ID:${idStr} ${pct}% ${distTag}`;
 
       const tagFont = Math.max(12, Math.round(w * 0.020 * (0.85 + (tr.prox || 0.5) * 0.25)));
       ctx.font = `bold ${tagFont}px "Courier New", Courier, monospace`;
@@ -652,8 +574,6 @@
       trackerState.nextTrackId = 1;
       trackerState.prevGray = null;
       trackerState.lastHudDrawMs = 0;
-      trackerState.glitchState.active = false;
-      trackerState.glitchState.nextMs = 0;
     },
     updateAndRender: (videoEl, osdCanvas, osdCtx, uploadFn, nowMs, params, isLandscape) => {
       runInferenceStep(videoEl, nowMs, osdCanvas.width, osdCanvas.height, params);
