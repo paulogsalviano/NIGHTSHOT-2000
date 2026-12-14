@@ -35,7 +35,6 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_torchActive;   // 1.0 quando a lanterna/IR real ligou
   uniform float u_irFlare;       // 0.0 -> 1.0 estouro de luz + adaptação de exposição do sensor ao ligar IR
   uniform float u_nearProx;      // 0.0 -> 1.0 proximidade estimada de objeto no centro
-  uniform float u_errFlashStrobe;// 0.0 -> 1.0 strobo/flash errático sincronizado aos efeitos do modo ERR
 
   varying vec2 v_texCoord;
 
@@ -490,16 +489,6 @@ const FRAGMENT_SHADER_SOURCE = `
 
     if (outsideFisheye) {
       outputColor = vec3(0.01, 0.015, 0.01);
-    }
-
-    // Strobo / flash errático no modo ERR quando efeitos estão ativos (liga, apaga seco, strobo)
-    if (u_errFlashStrobe > 0.001) {
-      float strobeGate = step(0.18, u_errFlashStrobe);
-      vec3 flashTint = u_thermalMode > 0.5
-        ? vec3(1.0, 0.78, 0.94)
-        : mix(vec3(0.98, 1.0, 0.99), vec3(0.76, 1.0, 0.82), u_nightLevel);
-      float flashAmt = clamp(u_errFlashStrobe * 0.88, 0.0, 0.92);
-      outputColor = mix(outputColor * mix(0.22, 1.0, strobeGate), flashTint, flashAmt * strobeGate);
     }
 
     vec4 osdSample = texture2D(u_osdTex, v_texCoord);

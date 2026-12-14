@@ -81,16 +81,7 @@ proxSampleCanvas.width = 48;
 proxSampleCanvas.height = 84;
 const proxSampleCtx = proxSampleCanvas.getContext('2d', { willReadFrequently: true });
 
-// Controle errático de flash / strobo no modo ERR (apenas quando algum efeito visual está ativo)
-const errFlashCtrl = {
-  nextHwToggleMs: 0,
-  hwDesiredOn: false,
-  hwBusy: false,
-  lastAppliedHw: null,
-  strobePulse: 0.0,
-  nextStrobeStepMs: 0,
-  strobeBurstRemaining: 0
-};
+
 let mediaRecorder = null;
 let recordedChunks = [];
 let isRecording = false;
@@ -477,84 +468,6 @@ function updateErrBurnInOsd(nowMs, errState, landscape = isLandscapeHud) {
   uploadOsdCanvas();
 }
 
-function syncErrHardwareTorch(desiredOn, nowMs) {
-  if (facingMode !== 'environment' || !currentStream) return;
-  if (errFlashCtrl.hwBusy) return;
-  if (errFlashCtrl.lastAppliedHw === desiredOn && (nowMs - errFlashCtrl.lastHwApplyMs < 55)) return;
-
-  errFlashCtrl.hwBusy = true;
-  errFlashCtrl.lastHwApplyMs = nowMs;
-  setTorch(desiredOn).then((ok) => {
-    errFlashCtrl.hwBusy = false;
-    if (ok) {
-      errFlashCtrl.lastAppliedHw = desiredOn;
-      torchOn = desiredOn;
-      updateFlashUI(true);
-    }
-  }).catch(() => {
-    errFlashCtrl.hwBusy = false;
-  });
-}
-
-function updateErrFlashAndStrobe(nowMs, anyEffectActive, effectStrength) {
-  if (currentMode !== 'err' || !anyEffectActive) {
-    errFlashCtrl.strobePulse = 0.0;
-    errFlashCtrl.strobeBurstRemaining = 0;
-    if (errFlashCtrl.lastAppliedHw !== null && facingMode === 'environment' && currentStream) {
-      const restoreState = false;
-      errFlashCtrl.lastAppliedHw = null;
-      if (torchOn !== restoreState) {
-        torchOn = restoreState;
-        updateFlashUI(true);
-        setTorch(restoreState).catch(() => {});
-      }
-    }
-    return 0.0;
-  }
-
-  // Padrão nunca fixo: alterna entre strobo rápido, desligar seco e ligar forte de forma não-determinística
-  if (nowMs >= errFlashCtrl.nextStrobeStepMs) {
-    if (errFlashCtrl.strobeBurstRemaining > 0) {
-      errFlashCtrl.strobeBurstRemaining -= 1;
-      const onChance = 0.25 + Math.random() * 0.72;
-      const isSpike = Math.random() < onChance;
-      errFlashCtrl.strobePulse = isSpike ? (0.45 + Math.random() * 0.55) * Math.min(1.0, 0.55 + effectStrength * 0.65) : 0.0;
-      errFlashCtrl.nextStrobeStepMs = nowMs + (38 + Math.random() * 145);
-    } else {
-      const roll = Math.random();
-      if (roll < 0.45) {
-        // Rajada caótica de strobo (2 a 7 pulsos irregulares)
-        errFlashCtrl.strobeBurstRemaining = 2 + Math.floor(Math.random() * 6);
-        errFlashCtrl.strobePulse = 0.6 + Math.random() * 0.4;
-        errFlashCtrl.nextStrobeStepMs = nowMs + (40 + Math.random() * 110);
-      } else if (roll < 0.75) {
-        // Corte brusco (desliga completamente)
-        errFlashCtrl.strobePulse = 0.0;
-        errFlashCtrl.nextStrobeStepMs = nowMs + (55 + Math.random() * 240);
-      } else {
-        // Flash estourado súbito
-        errFlashCtrl.strobePulse = 0.82 + Math.random() * 0.18;
-        errFlashCtrl.nextStrobeStepMs = nowMs + (65 + Math.random() * 210);
-      }
-    }
-  }
-
-  // Acionamento errático do LED/torch real da câmera enquanto o efeito roda (nunca segue ritmo fixo)
-  if (nowMs >= errFlashCtrl.nextHwToggleMs) {
-    const rHw = Math.random();
-    if (rHw < 0.42) {
-      errFlashCtrl.hwDesiredOn = true;
-      errFlashCtrl.nextHwToggleMs = nowMs + (55 + Math.random() * 230);
-    } else {
-      errFlashCtrl.hwDesiredOn = false;
-      errFlashCtrl.nextHwToggleMs = nowMs + (45 + Math.random() * 260);
-    }
-    syncErrHardwareTorch(errFlashCtrl.hwDesiredOn, nowMs);
-  }
-
-  return errFlashCtrl.strobePulse;
-}
-
 function resetErrDirector(nowMs = performance.now()) {
   errDirector.activeEffect = null;
   errDirector.effectEndTime = 0;
@@ -562,10 +475,6 @@ function resetErrDirector(nowMs = performance.now()) {
   errDirector.intensity = 0.0;
   errDirector.nextEventTime = nowMs + 1400 + Math.random() * 2200;
   errDirector.lastType = null;
-  errFlashCtrl.strobePulse = 0.0;
-  errFlashCtrl.strobeBurstRemaining = 0;
-  errFlashCtrl.nextHwToggleMs = 0;
-  errFlashCtrl.hwDesiredOn = false;
   lastErrFrameDropMs = 0;
   lastOsdSignature = '';
 }
@@ -1371,7 +1280,6 @@ const uEffectOrient = gl.getUniformLocation(program, 'u_effectOrient');
 const uTorchActive = gl.getUniformLocation(program, 'u_torchActive');
 const uIrFlare = gl.getUniformLocation(program, 'u_irFlare');
 const uNearProx = gl.getUniformLocation(program, 'u_nearProx');
-const uErrFlashStrobe = gl.getUniformLocation(program, 'u_errFlashStrobe');
 
 gl.uniform1i(uImage, 0);
 gl.uniform1i(uGhost1, 1);
@@ -1604,18 +1512,9 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
       smoothedNearProx *= 0.82;
     }
 
-    const anyErrEffectActive = (currentMode === 'err') && (
-      errState.staticBurst > 0.001 ||
-      errState.jitter > 0.001 ||
-      activeGlitch > 0.001
-    );
-    const errEffectStrength = Math.max(errState.staticBurst, Math.max(errState.jitter, activeGlitch));
-    const errFlashStrobeVal = updateErrFlashAndStrobe(nowMs, anyErrEffectActive, errEffectStrength);
-
-    gl.uniform1f(uTorchActive, (torchOn || errFlashStrobeVal > 0.12) ? 1.0 : 0.0);
+    gl.uniform1f(uTorchActive, torchOn ? 1.0 : 0.0);
     gl.uniform1f(uIrFlare, irFlareProgress);
     gl.uniform1f(uNearProx, smoothedNearProx);
-    gl.uniform1f(uErrFlashStrobe, errFlashStrobeVal);
     gl.uniform1f(uGhostMix1, mix1);
     gl.uniform1f(uGhostMix2, mix2);
 
