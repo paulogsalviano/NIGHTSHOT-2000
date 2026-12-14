@@ -74,6 +74,12 @@ let facingMode = 'environment';
 let torchOn = false;
 let irFlareStartMs = 0;
 const IR_FLARE_DURATION_MS = 850;
+let smoothedNearProx = 0.0;
+let lastProxSampleMs = 0;
+const proxSampleCanvas = document.createElement('canvas');
+proxSampleCanvas.width = 48;
+proxSampleCanvas.height = 84;
+const proxSampleCtx = proxSampleCanvas.getContext('2d', { willReadFrequently: true });
 let mediaRecorder = null;
 let recordedChunks = [];
 let isRecording = false;
@@ -1271,6 +1277,7 @@ const uMirror = gl.getUniformLocation(program, 'u_mirror');
 const uEffectOrient = gl.getUniformLocation(program, 'u_effectOrient');
 const uTorchActive = gl.getUniformLocation(program, 'u_torchActive');
 const uIrFlare = gl.getUniformLocation(program, 'u_irFlare');
+const uNearProx = gl.getUniformLocation(program, 'u_nearProx');
 
 gl.uniform1i(uImage, 0);
 gl.uniform1i(uGhost1, 1);
@@ -1466,8 +1473,46 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
 
     gl.uniform1f(uMirror, params.mirror);
     gl.uniform1f(uEffectOrient, isLandscapeHud ? 1.0 : 0.0);
+    if (torchOn && proxSampleCtx && (nowMs - lastProxSampleMs >= 65)) {
+      lastProxSampleMs = nowMs;
+      try {
+        proxSampleCtx.drawImage(video, 0, 0, proxSampleCanvas.width, proxSampleCanvas.height);
+        // Amostra região central (objeto próximo) vs bordas (ambiente/fundo)
+        const cData = proxSampleCtx.getImageData(16, 28, 16, 28).data;
+        const eData = proxSampleCtx.getImageData(2, 4, 44, 6).data;
+
+        let centerLumSum = 0;
+        let centerMax = 0;
+        let centerCount = cData.length / 4;
+        for (let i = 0; i < cData.length; i += 4) {
+          const l = (cData[i] * 0.299 + cData[i + 1] * 0.587 + cData[i + 2] * 0.114) / 255;
+          centerLumSum += l;
+          if (l > centerMax) centerMax = l;
+        }
+        const centerAvg = centerLumSum / Math.max(1, centerCount);
+
+        let edgeLumSum = 0;
+        let edgeCount = eData.length / 4;
+        for (let i = 0; i < eData.length; i += 4) {
+          const l = (eData[i] * 0.299 + eData[i + 1] * 0.587 + eData[i + 2] * 0.114) / 255;
+          edgeLumSum += l;
+        }
+        const edgeAvg = edgeLumSum / Math.max(1, edgeCount);
+
+        // Quando há objeto próximo no centro, brilho/pico central sobe em relação às bordas
+        const contrastRatio = Math.max(0, centerAvg - edgeAvg * 0.78);
+        const rawProx = Math.min(1.0, Math.max(0.0,
+          (centerAvg - 0.18) * 1.45 + contrastRatio * 1.85 + (centerMax - 0.55) * 0.65
+        ));
+        smoothedNearProx = smoothedNearProx * 0.72 + rawProx * 0.28;
+      } catch (e) {}
+    } else if (!torchOn) {
+      smoothedNearProx *= 0.82;
+    }
+
     gl.uniform1f(uTorchActive, torchOn ? 1.0 : 0.0);
     gl.uniform1f(uIrFlare, irFlareProgress);
+    gl.uniform1f(uNearProx, smoothedNearProx);
     gl.uniform1f(uGhostMix1, mix1);
     gl.uniform1f(uGhostMix2, mix2);
 

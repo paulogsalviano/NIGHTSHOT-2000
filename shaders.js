@@ -34,6 +34,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_effectOrient;  // 0.0 = vertical (9:16), 1.0 = horizontal (16:9)
   uniform float u_torchActive;   // 1.0 quando a lanterna/IR real ligou
   uniform float u_irFlare;       // 0.0 -> 1.0 estouro de luz + adaptação de exposição do sensor ao ligar IR
+  uniform float u_nearProx;      // 0.0 -> 1.0 proximidade estimada de objeto no centro
 
   varying vec2 v_texCoord;
 
@@ -294,25 +295,57 @@ const FRAGMENT_SHADER_SOURCE = `
 
     vec3 outputColor;
 
-    // Simulação ótica de emissor IR real de Handycam:
-    // Círculo central um pouco maior e bem mais transparente, enquanto o entorno escurece pela queda do cone IR
+    // Simulação ótica de emissor IR com estimativa de proximidade, sombra projetada e difusão no ambiente
     float irBeamMask = 0.0;
     float irCoreSpot = 0.0;
+    float irSpillAmbient = 0.0;
     if (u_torchActive > 0.5) {
-      vec2 irCenter = vec2(0.0, 0.0);
-      float irDist = length(vec2(centered.x * 0.96, centered.y / max(aspect, 0.5) * 0.90) - irCenter);
+      vec2 irCoord = vec2(centered.x * 0.96, centered.y / max(aspect, 0.5) * 0.90);
+      float irDist = length(irCoord);
 
-      // Cone principal um pouco maior e suave + núcleo central maior e translúcido
-      irBeamMask = exp(-pow(irDist / 0.78, 2.0));
-      irCoreSpot = exp(-pow(irDist / 0.44, 2.0));
+      // Amostras vizinhas para detectar contorno/proximidade local do objeto
+      float texel = 0.016;
+      vec3 cL = texture2D(u_image, clamp(sampleUV + vec2(-texel, 0.0), 0.003, 0.997)).rgb;
+      vec3 cR = texture2D(u_image, clamp(sampleUV + vec2( texel, 0.0), 0.003, 0.997)).rgb;
+      vec3 cU = texture2D(u_image, clamp(sampleUV + vec2(0.0, -texel), 0.003, 0.997)).rgb;
+      vec3 cD = texture2D(u_image, clamp(sampleUV + vec2(0.0,  texel), 0.003, 0.997)).rgb;
+      float localEdge = length((cR - cL) + (cU - cD)) * 0.75;
 
-      // Realce especular de IR em superfícies próximas/claras
-      float specRefl = smoothstep(0.28, 0.88, max(max(rawRGB.r, rawRGB.g), rawRGB.b));
-      float irBoost = 1.0 + irBeamMask * 0.24 + irCoreSpot * 0.14 + specRefl * irBeamMask * 0.26;
+      float pixelLum = dot(rawRGB, vec3(0.299, 0.587, 0.114));
+      float centerWeight = exp(-pow(irDist / 0.68, 2.0));
+      // Proximidade combinada: objeto próximo reflete mais e tem contraste/borda nítida perto do centro
+      float nearObjMask = clamp(
+        (smoothstep(0.24, 0.85, pixelLum) * 0.65 + smoothstep(0.05, 0.35, localEdge) * 0.45) *
+        (0.35 + 0.85 * centerWeight) * (0.45 + 0.85 * u_nearProx),
+        0.0, 1.0
+      );
 
-      // Áreas ao redor fora do feixe IR escurecem acentuadamente (como sensor ajustado ao LED IR)
-      float surroundFalloff = smoothstep(1.38, 0.18, irDist);
-      float edgeDrop = mix(0.36, 1.04, pow(surroundFalloff, 1.15));
+      // Feixe IR moldado: concentra mais no objeto próximo e abre/difunde o que "sobra" ao redor
+      float spotRadius = mix(0.46, 0.34, nearObjMask * 0.65);
+      float coneRadius = mix(0.80, 0.66, nearObjMask * 0.55);
+      irCoreSpot = exp(-pow(irDist / spotRadius, 2.0)) * (1.0 + nearObjMask * 0.45);
+      irBeamMask = exp(-pow(irDist / coneRadius, 2.0));
+
+      // Sombra projetada radialmente para fora a partir do objeto próximo (oclusão direcional)
+      vec2 radialDir = irDist > 0.001 ? (irCoord / irDist) : vec2(0.0, 1.0);
+      vec2 behindCoord = irCoord - radialDir * 0.14;
+      float behindDist = length(behindCoord);
+      float behindSpot = exp(-pow(behindDist / (spotRadius * 1.05), 2.0));
+      float shadowOccluded = clamp(nearObjMask * (1.0 - irCoreSpot * 0.65) * smoothstep(spotRadius * 0.65, spotRadius * 1.45, irDist) * (0.45 + 0.55 * behindSpot), 0.0, 0.72);
+
+      // O que "sobra" do feixe se projeta e difunde suavemente no ambiente ao redor
+      float spillDist = smoothstep(0.18, 1.45, irDist);
+      irSpillAmbient = (1.0 - irCoreSpot * 0.65) * (0.28 + 0.32 * nearObjMask) * (1.0 - spillDist * 0.55);
+
+      float specRefl = smoothstep(0.26, 0.88, max(max(rawRGB.r, rawRGB.g), rawRGB.b));
+      float nearIntensityBoost = 1.0 + nearObjMask * (0.34 + 0.26 * u_nearProx) + specRefl * irBeamMask * 0.28;
+      float irBoost = (1.0 + irBeamMask * 0.20 + irCoreSpot * 0.16) * nearIntensityBoost;
+
+      // Auto-íris: quando objeto está muito próximo, o entorno escurece mais, mas mantém difusão residual
+      float surroundFalloff = smoothstep(1.42, 0.16, irDist);
+      float autoIrisDrop = mix(1.0, 0.72, u_nearProx * (1.0 - nearObjMask * 0.85));
+      float edgeDrop = mix(0.32, 1.05, pow(surroundFalloff, 1.15)) * autoIrisDrop + irSpillAmbient * 0.24;
+      edgeDrop = clamp(edgeDrop * (1.0 - shadowOccluded * 0.68), 0.16, 1.18);
 
       lumVec = clamp(lumVec * irBoost * edgeDrop, 0.0, 1.0);
       rawRGB = clamp(rawRGB * irBoost * edgeDrop, 0.0, 1.0);
@@ -341,10 +374,11 @@ const FRAGMENT_SHADER_SOURCE = `
       outputColor = mix(neutralIR, greenPhosphor, u_nightLevel);
 
       if (u_torchActive > 0.5) {
-        // Círculo central mais amplo e bem mais transparente (sem cobrir os detalhes da imagem)
-        float translucentCenter = irCoreSpot * (0.28 + 0.42 * smoothstep(0.25, 0.90, lumVec.g));
+        // Círculo central translúcido moldado + difusão suave do que sobra do feixe no ambiente
+        float translucentCenter = irCoreSpot * (0.26 + 0.46 * smoothstep(0.24, 0.90, lumVec.g));
+        float ambientDiffuseLift = irSpillAmbient * (0.14 + 0.24 * lumVec.g);
         vec3 irGlowTint = mix(vec3(0.11, 0.12, 0.11), vec3(0.04, 0.14, 0.06), u_nightLevel);
-        outputColor += irGlowTint * translucentCenter;
+        outputColor += irGlowTint * (translucentCenter + ambientDiffuseLift);
       }
 
       float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.5, 0.0, 1.0);
