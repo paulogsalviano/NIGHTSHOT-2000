@@ -139,7 +139,7 @@ let activePreviewId = null;
   }, { passive: false });
 })();
 
-const CAPTURE_MODES = ['std', 'step', 'err', 'trm'];
+const CAPTURE_MODES = ['std', 'step', 'err', 'trm', 'vcr'];
 let lastStepDrawMs = 0;
 let lastErrFrameDropMs = 0;
 
@@ -490,7 +490,7 @@ function updateOrientationUI() {
 }
 
 function updateModeUI() {
-  btnMode.classList.remove('mode-step', 'mode-err', 'mode-trm');
+  btnMode.classList.remove('mode-step', 'mode-err', 'mode-trm', 'mode-vcr');
   if (currentMode === 'step') {
     btnMode.textContent = 'MODE: STEP';
     btnMode.classList.add('mode-step');
@@ -506,6 +506,13 @@ function updateModeUI() {
     btnMode.textContent = 'MODE: TRM';
     btnMode.classList.add('mode-trm');
     hudIrTag.textContent = 'THERMAL [IR-PRV]';
+    resetGhostFrames();
+    clearOsdTexture();
+
+  } else if (currentMode === 'vcr') {
+    btnMode.textContent = 'MODE: VCR';
+    btnMode.classList.add('mode-vcr');
+    hudIrTag.textContent = 'VCR FLASH [CAM]';
     resetGhostFrames();
     clearOsdTexture();
 
@@ -1247,6 +1254,7 @@ const uGlitchSeed = gl.getUniformLocation(program, 'u_glitchSeed');
 const uStaticBurst = gl.getUniformLocation(program, 'u_staticBurst');
 const uJitterAmount = gl.getUniformLocation(program, 'u_jitterAmount');
 const uThermalMode = gl.getUniformLocation(program, 'u_thermalMode');
+const uVcrMode = gl.getUniformLocation(program, 'u_vcrMode');
 const uMirror = gl.getUniformLocation(program, 'u_mirror');
 const uEffectOrient = gl.getUniformLocation(program, 'u_effectOrient');
 const uTorchActive = gl.getUniformLocation(program, 'u_torchActive');
@@ -1609,6 +1617,7 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
     const isStep = currentMode === 'step';
     const isJitterLoop = currentMode === 'err' && errState.jitter > 0.001;
     const isThermal = currentMode === 'trm' ? 1.0 : 0.0;
+    const isVcr = currentMode === 'vcr' ? 1.0 : 0.0;
 
     let mix1 = 0.0;
     let mix2 = 0.0;
@@ -1642,6 +1651,7 @@ function drawFrame(nowMs = performance.now(), forceFreshFrame = false) {
     gl.uniform1f(uStaticBurst, errState.staticBurst);
     gl.uniform1f(uJitterAmount, errState.jitter);
     gl.uniform1f(uThermalMode, isThermal);
+    gl.uniform1f(uVcrMode, isVcr);
     let irFlareProgress = 0.0;
     if (irFlareStartMs > 0) {
       const elapsedFlare = nowMs - irFlareStartMs;

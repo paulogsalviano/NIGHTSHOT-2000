@@ -30,6 +30,7 @@ const FRAGMENT_SHADER_SOURCE = `
   uniform float u_staticBurst;   // 0.0 a 1.0 (rajada de Drop-Out / Static Bursts no modo ERR)
   uniform float u_jitterAmount;  // 0.0 a 1.0 (jitter + bad tracking + CRT scanlines no modo ERR)
   uniform float u_thermalMode;   // 1.0 = Visão Térmica Roxo / Rosa / Vermelho, 0.0 = NightShot
+  uniform float u_vcrMode;     // 1.0 = Modo VCR Flash (fita analógica de flash estourado + sombras lavadas)
   uniform float u_mirror;        // 1.0 = câmera frontal, 0.0 = traseira
   uniform float u_effectOrient;  // 0.0 = vertical (9:16), 1.0 = horizontal (16:9)
   uniform float u_torchActive;   // 1.0 quando a lanterna/IR real ligou
@@ -397,7 +398,35 @@ const FRAGMENT_SHADER_SOURCE = `
       rawRGB = clamp(rawRGB * irBoost * edgeDrop, 0.0, 1.0);
     }
 
-    if (u_thermalMode > 0.5) {
+    if (u_vcrMode > 0.5) {
+      // Estética das referências: flash de câmera antiga estourando altos brilhos (brancos, metal, grillz, joias),
+      // sombras lavadas com leve tom cinza-arroxeado/frio de fita, e cores reais suaves/saturadas de fita
+      vec3 vcrCol = rawRGB;
+
+      // Chroma smear / arrasto horizontal analógico de fita de baixa resolução
+      vec3 smearL = texture2D(u_image, clamp(clampedUV + vec2(-0.0085, 0.0), 0.003, 0.997)).rgb;
+      vec3 smearR = texture2D(u_image, clamp(clampedUV + vec2( 0.0085, 0.0), 0.003, 0.997)).rgb;
+      vcrCol = mix(vcrCol, (vcrCol * 0.55 + smearL * 0.225 + smearR * 0.225), 0.42);
+
+      // Levanta sombras lavadas (nunca preto chapado) com leve viés cinza-violeta/azulado de fita antiga
+      float lumaRaw = dot(vcrCol, vec3(0.299, 0.587, 0.114));
+      vec3 liftedShadows = max(vcrCol, vec3(0.085, 0.075, 0.105));
+      vcrCol = mix(liftedShadows, vcrCol * 1.12, smoothstep(0.08, 0.55, lumaRaw));
+
+      // Flash direto estourado: tudo que passa de brilho médio-alto estoura com halation levemente lilás/branco
+      float maxCh = max(max(vcrCol.r, vcrCol.g), vcrCol.b);
+      float flashClip = smoothstep(0.46, 0.88, maxCh);
+      float specularFlash = smoothstep(0.68, 0.98, lumaRaw);
+      vec3 flashTint = mix(vec3(0.96, 0.95, 1.0), vec3(1.0, 0.98, 1.0), specularFlash);
+      vcrCol = mix(vcrCol, flashTint, clamp(flashClip * 0.68 + specularFlash * 0.32, 0.0, 0.96));
+
+      // Realce leve de cor/contraste médio para manter textura de pele, roupa, metal e detalhes
+      float midTone = smoothstep(0.12, 0.72, lumaRaw) * (1.0 - smoothstep(0.72, 0.98, lumaRaw));
+      vec3 meanCol = vec3((vcrCol.r + vcrCol.g + vcrCol.b) / 3.0);
+      vcrCol = mix(vcrCol, meanCol + (vcrCol - meanCol) * 1.24, midTone * 0.65);
+
+      outputColor = vcrCol;
+    } else if (u_thermalMode > 0.5) {
       // Modo Visão Térmica Roxo / Rosa / Vermelho
       float heat = dot(rawRGB, vec3(0.34, 0.52, 0.14));
       heat = pow(clamp(heat * mix(0.95, 1.48, u_nightLevel), 0.0, 1.0), 0.86);
@@ -476,7 +505,9 @@ const FRAGMENT_SHADER_SOURCE = `
     float grainNoise = hash(grainGrid + fract(u_time * 60.0) * 100.0) - 0.5;
     float irGrainAtten = u_torchActive > 0.5 ? mix(1.12, 0.58, irBeamMask) : 1.0;
     float grainStrength = u_grain * 0.26 * irGrainAtten;
-    if (u_thermalMode > 0.5) {
+    if (u_vcrMode > 0.5) {
+      outputColor += vec3(grainNoise * 0.82, grainNoise * 0.76, grainNoise * 0.90) * (grainStrength * 1.15);
+    } else if (u_thermalMode > 0.5) {
       outputColor += vec3(grainNoise * 0.9, grainNoise * 0.3, grainNoise * 0.75) * grainStrength;
     } else {
       outputColor += vec3(grainNoise * 0.35, grainNoise, grainNoise * 0.4) * grainStrength;

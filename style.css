@@ -469,6 +469,14 @@ input[type="range"]::-moz-range-thumb {
   color: #ff94e8;
 }
 
+
+.mode-btn.mode-vcr {
+  background: #271b30;
+  border-color: #d68cff;
+  color: #f0c9ff;
+  box-shadow: 0 0 6px rgba(214, 140, 255, 0.25);
+}
+
 .mode-btn.mode-trk {
   background: #0f2c27;
   border-color: #3affc4;
