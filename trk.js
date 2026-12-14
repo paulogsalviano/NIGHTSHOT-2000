@@ -3,7 +3,7 @@
 // ==========================================
 (function initHumanTrackerModule() {
   const trackerState = {
-    engine: 'human-strict', // 'mediapipe' | 'native-face' | 'human-strict'
+    engine: 'human-vision', // 'mediapipe' | 'native-face' | 'human-vision'
     detector: null,
     initStarted: false,
     lastInferMs: 0,
@@ -13,20 +13,19 @@
     hudDrawIntervalMs: 28,
     tracks: [],
     nextTrackId: 1,
-    prevSkinMask: null,
+    prevGray: null,
     scanCanvas: document.createElement('canvas'),
     scanCtx: null,
     skinCanvas: document.createElement('canvas'),
     skinCtx: null
   };
 
-  trackerState.scanCanvas.width = 128;
-  trackerState.scanCanvas.height = 192;
+  trackerState.scanCanvas.width = 112;
+  trackerState.scanCanvas.height = 168;
   trackerState.scanCtx = trackerState.scanCanvas.getContext('2d', { willReadFrequently: true });
 
-  // Resolução maior (128x160) para detecção de rosto/busto estável e menos oscilação
-  trackerState.skinCanvas.width = 128;
-  trackerState.skinCanvas.height = 160;
+  trackerState.skinCanvas.width = 112;
+  trackerState.skinCanvas.height = 140;
   trackerState.skinCtx = trackerState.skinCanvas.getContext('2d', { willReadFrequently: true });
 
   function loadScriptAsync(src) {
@@ -78,7 +77,7 @@
             modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite',
             delegate: 'GPU'
           },
-          scoreThreshold: 0.52,
+          scoreThreshold: 0.45,
           maxResults: 4,
           categoryAllowlist: ['person'],
           runningMode: 'VIDEO'
@@ -139,16 +138,16 @@
     };
   }
 
-  // Detector humano estrito com grade 24x24, borda anti-fundos amadeirados/quentes e estabilização de centro/tamanho
-  function detectStrictHumanFallback(videoEl) {
+  // Combina tons de pele (diversos tons, iluminação variada) + contornos/busto humano
+  function detectHumanBalancedFallback(videoEl) {
     const w = trackerState.skinCanvas.width;
     const h = trackerState.skinCanvas.height;
     const ctx = trackerState.skinCtx;
     ctx.drawImage(videoEl, 0, 0, w, h);
     const data = ctx.getImageData(0, 0, w, h).data;
 
-    const cols = 24;
-    const rows = 24;
+    const cols = 16;
+    const rows = 16;
     const cellW = w / cols;
     const cellH = h / rows;
     const cellHits = new Uint16Array(cols * rows);
@@ -160,23 +159,21 @@
         const g = data[idx + 1];
         const b = data[idx + 2];
 
-        // Filtro mais restrito de tons de pele humana (evita madeira, parede amarela/laranja e luzes)
+        // Faixa ampla o suficiente para peles claras, pardas, negras e diferentes iluminações,
+        // mas ainda filtrando cinzas neutros, azuis e verdes
         const maxC = Math.max(r, g, b);
         const minC = Math.min(r, g, b);
         const rg = r - g;
         const rb = r - b;
-        const gb = g - b;
 
-        const isSkin =
-          r > 72 && g > 40 && b > 22 &&
-          r < 245 &&
-          (maxC - minC) > 16 &&
-          rg >= 8 && rg <= 82 &&
-          rb >= 22 && rb <= 135 &&
-          gb >= 4 &&
-          r >= g && g >= b * 0.85;
+        const isHumanTone =
+          r > 42 && g > 24 && b > 14 &&
+          (maxC - minC) > 8 &&
+          rg >= 3 && rg <= 95 &&
+          rb >= 12 && rb <= 150 &&
+          r >= g * 0.95 && g >= b * 0.72;
 
-        if (isSkin) {
+        if (isHumanTone) {
           const cx = Math.min(cols - 1, Math.floor(x / cellW));
           const cy = Math.min(rows - 1, Math.floor(y / cellH));
           cellHits[cy * cols + cx]++;
@@ -184,8 +181,8 @@
       }
     }
 
-    const minHitsPerCell = Math.max(6, Math.floor((cellW * cellH) * 0.24));
-    const activeMap = new Uint8Array(cols * rows);
+    const minHitsPerCell = Math.max(5, Math.floor((cellW * cellH) * 0.14));
+    const activeCells = [];
 
     for (let cy = 0; cy < rows; cy++) {
       for (let cx = 0; cx < cols; cx++) {
@@ -201,77 +198,112 @@
               }
             }
           }
-          if (neighbors >= 3) {
-            activeMap[cy * cols + cx] = 1;
+          if (neighbors >= 2) {
+            activeCells.push({ cx, cy, hits: cellHits[cy * cols + cx] });
           }
         }
       }
     }
 
-    // Estabilidade temporal da máscara de pele para não tremular quando parado
-    if (!trackerState.prevSkinMask) {
-      trackerState.prevSkinMask = activeMap;
-    }
+    // Se houver cluster humano claro, usa ele com estabilização
+    if (activeCells.length >= 4) {
+      let minCx = cols, maxCx = -1, minCy = rows, maxCy = -1;
+      let sumX = 0, sumY = 0, wSum = 0;
 
-    const stableCells = [];
-    for (let cy = 0; cy < rows; cy++) {
-      for (let cx = 0; cx < cols; cx++) {
-        const idx = cy * cols + cx;
-        const curr = activeMap[idx];
-        const prev = trackerState.prevSkinMask[idx];
-        if (curr === 1 || (prev === 1 && cellHits[idx] >= Math.floor(minHitsPerCell * 0.72))) {
-          stableCells.push({ cx, cy, hits: cellHits[idx] });
+      for (let i = 0; i < activeCells.length; i++) {
+        const c = activeCells[i];
+        if (c.cx < minCx) minCx = c.cx;
+        if (c.cx > maxCx) maxCx = c.cx;
+        if (c.cy < minCy) minCy = c.cy;
+        if (c.cy > maxCy) maxCy = c.cy;
+        sumX += (c.cx + 0.5) * c.hits;
+        sumY += (c.cy + 0.5) * c.hits;
+        wSum += c.hits;
+      }
+
+      const spanCols = maxCx - minCx + 1;
+      const spanRows = maxCy - minCy + 1;
+      if (spanCols >= 2 && spanRows >= 2 && spanCols <= 15 && spanRows <= 15) {
+        const aspect = spanRows / Math.max(1, spanCols);
+        if (aspect >= 0.42 && aspect <= 2.6) {
+          const qCx = Math.round((sumX / Math.max(1, wSum)) * 2) / 2;
+          const qCols = Math.max(2, Math.round(spanCols / 2) * 2);
+          const qRows = Math.max(2, Math.round(spanRows / 2) * 2);
+          const qTop = Math.max(0, Math.round(minCy / 2) * 2);
+
+          const boxW = Math.min(0.72, Math.max(0.15, (qCols / cols) * 1.45));
+          const boxH = Math.min(0.58, Math.max(0.15, (qRows / rows) * 1.35));
+          const nx = Math.max(0.02, Math.min(0.98 - boxW, (qCx / cols) - boxW * 0.5));
+          const ny = Math.max(0.02, Math.min(0.98 - boxH, (qTop / rows) - boxH * 0.10));
+          const score = Math.min(0.92, 0.62 + (activeCells.length / 28) * 0.30);
+          return [{ nx, ny, nw: boxW, nh: boxH, score }];
         }
       }
     }
-    trackerState.prevSkinMask = activeMap;
 
-    // Exige cluster substancial (evita pontinhos isolados ou objetos pequenos no fundo)
-    if (stableCells.length < 8) {
+    // Fallback secundário para pessoa de costas / rosto coberto / baixa luz usando silhueta/contorno em movimento
+    const sw = trackerState.scanCanvas.width;
+    const sh = trackerState.scanCanvas.height;
+    const sCtx = trackerState.scanCtx;
+    sCtx.drawImage(videoEl, 0, 0, sw, sh);
+    const sData = sCtx.getImageData(0, 0, sw, sh).data;
+    const gray = new Float32Array(sw * sh);
+    for (let i = 0, p = 0; i < sData.length; i += 4, p++) {
+      gray[p] = (sData[i] * 0.299 + sData[i + 1] * 0.587 + sData[i + 2] * 0.114) / 255;
+    }
+
+    if (!trackerState.prevGray) {
+      trackerState.prevGray = gray;
       return [];
     }
 
-    let minCx = cols, maxCx = -1, minCy = rows, maxCy = -1;
-    let sumX = 0, sumY = 0, wSum = 0;
+    const prev = trackerState.prevGray;
+    const maxY = Math.floor(sh * 0.80);
+    let sumMX = 0, sumMY = 0, mWeight = 0;
+    let mMinX = sw, mMaxX = 0, mMinY = maxY, mMaxY = 0;
+    let mHits = 0;
 
-    for (let i = 0; i < stableCells.length; i++) {
-      const c = stableCells[i];
-      if (c.cx < minCx) minCx = c.cx;
-      if (c.cx > maxCx) maxCx = c.cx;
-      if (c.cy < minCy) minCy = c.cy;
-      if (c.cy > maxCy) maxCy = c.cy;
-      sumX += (c.cx + 0.5) * c.hits;
-      sumY += (c.cy + 0.5) * c.hits;
-      wSum += c.hits;
+    for (let y = 6; y < maxY; y += 2) {
+      for (let x = 6; x < sw - 6; x += 2) {
+        const idx = y * sw + x;
+        const diff = Math.abs(gray[idx] - prev[idx]);
+        const edge = Math.abs(gray[idx + 1] - gray[idx - 1]) + Math.abs(gray[idx + sw] - gray[idx - sw]);
+        if (diff > 0.075 && edge > 0.09) {
+          const wt = diff * 2.0 + edge * 0.4;
+          sumMX += x * wt;
+          sumMY += y * wt;
+          mWeight += wt;
+          mHits++;
+          if (x < mMinX) mMinX = x;
+          if (x > mMaxX) mMaxX = x;
+          if (y < mMinY) mMinY = y;
+          if (y > mMaxY) mMaxY = y;
+        }
+      }
     }
 
-    const spanCols = maxCx - minCx + 1;
-    const spanRows = maxCy - minCy + 1;
+    for (let i = 0; i < gray.length; i++) {
+      prev[i] = prev[i] * 0.55 + gray[i] * 0.45;
+    }
 
-    if (spanCols < 3 || spanRows < 3 || spanCols > 18 || spanRows > 19) {
+    const mW = mMaxX - mMinX;
+    const mH = mMaxY - mMinY;
+    if (mHits < 18 || mWeight <= 0.3 || mW < 16 || mH < 18 || mW > sw * 0.85) {
       return [];
     }
 
-    const aspect = spanRows / Math.max(1, spanCols);
-    if (aspect < 0.45 || aspect > 2.4) {
+    const mAspect = mH / Math.max(1, mW);
+    if (mAspect < 0.40 || mAspect > 2.8) {
       return [];
     }
 
-    // Quantiza centro e tamanho em passos suaves para eliminar micro-oscilação quando o humano está parado
-    const rawCx = sumX / Math.max(1, wSum);
-    const qCx = Math.round(rawCx * 2) / 2;
-    const qSpanCols = Math.max(3, Math.round(spanCols / 2) * 2);
-    const qSpanRows = Math.max(3, Math.round(spanRows / 2) * 2);
-    const qMinCy = Math.max(0, Math.round(minCy / 2) * 2);
-
-    const boxW = Math.min(0.68, Math.max(0.16, (qSpanCols / cols) * 1.42));
-    const boxH = Math.min(0.55, Math.max(0.16, (qSpanRows / rows) * 1.32));
-
-    const nx = Math.max(0.02, Math.min(0.98 - boxW, (qCx / cols) - boxW * 0.5));
-    const ny = Math.max(0.02, Math.min(0.98 - boxH, (qMinCy / rows) - boxH * 0.10));
-
-    const confidence = Math.min(0.92, 0.60 + (stableCells.length / 42) * 0.32);
-    return [{ nx, ny, nw: boxW, nh: boxH, score: confidence }];
+    const cx = sumMX / Math.max(1, mWeight);
+    const boxW = Math.min(0.68, Math.max(0.16, (mW / sw) * 1.15));
+    const boxH = Math.min(0.55, Math.max(0.16, Math.min(mH * 0.82, mW * 0.95) / sh));
+    const nx = Math.max(0.02, Math.min(0.98 - boxW, (cx / sw) - boxW * 0.5));
+    const ny = Math.max(0.02, Math.min(0.98 - boxH, (mMinY / sh) - 0.02));
+    const score = Math.min(0.86, 0.55 + (mHits / 280) * 0.31);
+    return [{ nx, ny, nw: boxW, nh: boxH, score }];
   }
 
   function mapVideoNormToCanvas(nx, ny, canvasW, canvasH, videoW, videoH, params) {
@@ -340,7 +372,7 @@
         meters: distInfo.meters,
         zone: distInfo.zone
       };
-    }).filter(b => b.tw > 24 && b.th > 24);
+    }).filter(b => b.tw > 22 && b.th > 22);
 
     if (mapped.length === 0) {
       trackerState.tracks = [];
@@ -370,14 +402,12 @@
       if (bestIdx !== -1) {
         used.add(bestIdx);
         const tr = trackerState.tracks[bestIdx];
-
-        // Deadband para travar quando o humano está estático e responder rápido quando se move
         const moveDelta = Math.hypot(det.tx - tr.tx, det.ty - tr.ty);
         const sizeDelta = Math.hypot(det.tw - tr.tw, det.th - tr.th);
 
-        if (moveDelta > 9) {
-          tr.vx = (det.tx - tr.tx) * 0.55;
-          tr.vy = (det.ty - tr.ty) * 0.55;
+        if (moveDelta > 6) {
+          tr.vx = (det.tx - tr.tx) * 0.58;
+          tr.vy = (det.ty - tr.ty) * 0.58;
           tr.tx = det.tx;
           tr.ty = det.ty;
         } else {
@@ -385,7 +415,7 @@
           tr.vy *= 0.4;
         }
 
-        if (sizeDelta > 12) {
+        if (sizeDelta > 9) {
           tr.tw = det.tw;
           tr.th = det.th;
           tr.prox = det.prox;
@@ -419,14 +449,14 @@
       }
     });
 
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 100);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 115);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
     }
   }
 
   function stepTrackPhysics(nowMs) {
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 100);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 115);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
       return;
@@ -439,33 +469,32 @@
       const errW = tr.tw - tr.w;
       const errH = tr.th - tr.h;
 
-      // Trava firme quando a diferença é pequena (humano parado); move rápido quando há deslocamento real
-      if (Math.abs(errX) > 1.8) {
-        tr.x += (tr.tx + (tr.vx || 0) * 0.22 - tr.x) * 0.72;
+      if (Math.abs(errX) > 1.5) {
+        tr.x += (tr.tx + (tr.vx || 0) * 0.25 - tr.x) * 0.75;
       } else {
         tr.x = tr.tx;
       }
 
-      if (Math.abs(errY) > 1.8) {
-        tr.y += (tr.ty + (tr.vy || 0) * 0.22 - tr.y) * 0.72;
+      if (Math.abs(errY) > 1.5) {
+        tr.y += (tr.ty + (tr.vy || 0) * 0.25 - tr.y) * 0.75;
       } else {
         tr.y = tr.ty;
       }
 
-      if (Math.abs(errW) > 2.5) {
-        tr.w += errW * 0.65;
+      if (Math.abs(errW) > 2.0) {
+        tr.w += errW * 0.68;
       } else {
         tr.w = tr.tw;
       }
 
-      if (Math.abs(errH) > 2.5) {
-        tr.h += errH * 0.65;
+      if (Math.abs(errH) > 2.0) {
+        tr.h += errH * 0.68;
       } else {
         tr.h = tr.th;
       }
 
-      tr.vx *= 0.75;
-      tr.vy *= 0.75;
+      tr.vx *= 0.76;
+      tr.vy *= 0.76;
     }
   }
 
@@ -503,18 +532,18 @@
           const d = list[i];
           const bb = d.boundingBox;
           const cat = d.categories && d.categories[0];
-          if (bb && (!cat || cat.categoryName === 'person') && (cat ? cat.score >= 0.52 : true)) {
+          if (bb && (!cat || cat.categoryName === 'person') && (cat ? cat.score >= 0.45 : true)) {
             const cropped = cropToUpperChest(bb.originX / sw, bb.originY / sh, bb.width / sw, bb.height / sh);
             boxes.push({ ...cropped, score: cat ? cat.score : 0.88 });
           }
         }
       } else {
-        boxes = detectStrictHumanFallback(videoEl);
+        boxes = detectHumanBalancedFallback(videoEl);
       }
 
       updateTracks(boxes, nowMs, canvasW, canvasH, vw, vh, params);
     } catch (e) {
-      trackerState.engine = 'human-strict';
+      trackerState.engine = 'human-vision';
       trackerState.tracks = [];
     } finally {
       trackerState.isInferring = false;
@@ -685,7 +714,7 @@
     reset: () => {
       trackerState.tracks = [];
       trackerState.nextTrackId = 1;
-      trackerState.prevSkinMask = null;
+      trackerState.prevGray = null;
       trackerState.lastHudDrawMs = 0;
     },
     updateAndRender: (videoEl, osdCanvas, osdCtx, uploadFn, nowMs, params, isLandscape) => {
