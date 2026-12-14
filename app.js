@@ -1483,7 +1483,7 @@ async function restoreAutoFocusAndExposure() {
 
 function checkSceneMotionForAutoReset(nowMs) {
   if (!tapActive || !motionCtx || video.readyState < video.HAVE_CURRENT_DATA) return;
-  if (nowMs - lastMotionSampleMs < 80) return;
+  if (nowMs - lastMotionSampleMs < 95) return;
   lastMotionSampleMs = nowMs;
 
   try {
@@ -1492,18 +1492,26 @@ function checkSceneMotionForAutoReset(nowMs) {
 
     if (prevMotionFrame && prevMotionFrame.length === frame.length) {
       let diffSum = 0;
+      let sharpSpikeCount = 0;
       let sampleCount = 0;
       for (let i = 0; i < frame.length; i += 16) {
         const lCur = frame[i] * 0.299 + frame[i + 1] * 0.587 + frame[i + 2] * 0.114;
         const lPrev = prevMotionFrame[i] * 0.299 + prevMotionFrame[i + 1] * 0.587 + prevMotionFrame[i + 2] * 0.114;
-        diffSum += Math.abs(lCur - lPrev);
+        const d = Math.abs(lCur - lPrev);
+        diffSum += d;
+        if (d > 48) sharpSpikeCount++;
         sampleCount++;
       }
       const avgDiff = diffSum / Math.max(1, sampleCount);
-      if (avgDiff > 7.5) {
-        motionAccum += (avgDiff - 7.5) * 0.12;
+      const spikeRatio = sharpSpikeCount / Math.max(1, sampleCount);
+
+      // Só destrava em movimento bem brusco (chicote/panorâmica rápida ou entrada brusca em cena)
+      const isBrusqueSpike = (avgDiff > 24.0 && spikeRatio > 0.14) || avgDiff > 34.0;
+      if (isBrusqueSpike) {
+        motionAccum += (avgDiff - 22.0) * 0.085 + spikeRatio * 0.65;
       } else {
-        motionAccum = Math.max(0, motionAccum - 0.18);
+        // Decaimento rápido para não acumular tremida leve da mão ou movimento calmo
+        motionAccum = Math.max(0, motionAccum - 0.42);
       }
 
       if (motionAccum >= 1.0) {
