@@ -3,11 +3,11 @@
 // ==========================================
 (function initHumanTrackerModule() {
   const trackerState = {
-    engine: 'human-vision', // 'mediapipe' | 'native-face' | 'human-vision'
+    engine: 'human-only', // 'mediapipe' | 'native-face' | 'human-only'
     detector: null,
     initStarted: false,
     lastInferMs: 0,
-    inferIntervalMs: 55, // ~18 Hz para resposta rápida
+    inferIntervalMs: 55,
     isInferring: false,
     lastHudDrawMs: 0,
     hudDrawIntervalMs: 28,
@@ -15,12 +15,18 @@
     nextTrackId: 1,
     prevGray: null,
     scanCanvas: document.createElement('canvas'),
-    scanCtx: null
+    scanCtx: null,
+    skinCanvas: document.createElement('canvas'),
+    skinCtx: null
   };
 
   trackerState.scanCanvas.width = 108;
   trackerState.scanCanvas.height = 192;
   trackerState.scanCtx = trackerState.scanCanvas.getContext('2d', { willReadFrequently: true });
+
+  trackerState.skinCanvas.width = 96;
+  trackerState.skinCanvas.height = 128;
+  trackerState.skinCtx = trackerState.skinCanvas.getContext('2d', { willReadFrequently: true });
 
   function loadScriptAsync(src) {
     return new Promise((resolve, reject) => {
@@ -71,7 +77,7 @@
             modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite',
             delegate: 'GPU'
           },
-          scoreThreshold: 0.48,
+          scoreThreshold: 0.50,
           maxResults: 4,
           categoryAllowlist: ['person'],
           runningMode: 'VIDEO'
@@ -132,80 +138,115 @@
     };
   }
 
-  // Fallback humano: exige proporção compatível com cabeça/ombros/peitoral + movimento coerente
-  function detectHumanUpperBodyFallback(videoEl) {
-    const w = trackerState.scanCanvas.width;
-    const h = trackerState.scanCanvas.height;
-    const ctx = trackerState.scanCtx;
+  // Detector humano estrito sem IA: exige clusters coerentes de pele/rosto/busto humano
+  function detectStrictHumanFallback(videoEl) {
+    const w = trackerState.skinCanvas.width;
+    const h = trackerState.skinCanvas.height;
+    const ctx = trackerState.skinCtx;
     ctx.drawImage(videoEl, 0, 0, w, h);
     const data = ctx.getImageData(0, 0, w, h).data;
-    const gray = new Float32Array(w * h);
 
-    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
-      gray[p] = (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114) / 255;
-    }
+    // Grade 16x16 para validar densidade local e proporção humana
+    const cols = 16;
+    const rows = 16;
+    const cellW = w / cols;
+    const cellH = h / rows;
+    const cellHits = new Uint16Array(cols * rows);
 
-    if (!trackerState.prevGray) {
-      trackerState.prevGray = gray;
-      return [];
-    }
+    for (let y = 2; y < h - 2; y++) {
+      for (let x = 2; x < w - 2; x++) {
+        const idx = (y * w + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
 
-    const prev = trackerState.prevGray;
-    const maxScanY = Math.floor(h * 0.78);
-    let sumX = 0, sumY = 0, weightSum = 0;
-    let minX = w, maxX = 0, minY = maxScanY, maxY = 0;
-    let hits = 0;
+        // Filtro de tons de pele YCbCr / RGB com proteção contra branco estourado e saturação artificial
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        const diffRB = r - b;
+        const diffRG = r - g;
 
-    for (let y = 6; y < maxScanY; y += 2) {
-      for (let x = 6; x < w - 6; x += 2) {
-        const idx = y * w + x;
-        const diff = Math.abs(gray[idx] - prev[idx]);
-        const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
-        const gy = Math.abs(gray[idx + w] - gray[idx - w]);
-        const edge = gx + gy;
+        const isSkin =
+          r > 65 && g > 35 && b > 18 &&
+          maxC - minC > 12 &&
+          diffRB > 14 && diffRB < 155 &&
+          diffRG > 4 && diffRG < 110 &&
+          r >= g && g >= b * 0.78;
 
-        if (diff > 0.085 && edge > 0.10) {
-          const wt = diff * 2.2 + edge * 0.4;
-          sumX += x * wt;
-          sumY += y * wt;
-          weightSum += wt;
-          hits++;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
+        if (isSkin) {
+          const cx = Math.min(cols - 1, Math.floor(x / cellW));
+          const cy = Math.min(rows - 1, Math.floor(y / cellH));
+          cellHits[cy * cols + cx]++;
         }
       }
     }
 
-    for (let i = 0; i < gray.length; i++) {
-      prev[i] = prev[i] * 0.50 + gray[i] * 0.50;
+    // Só ativa células com densidade real de pele (evita chuvisco/ruído)
+    const activeCells = [];
+    const minHitsPerCell = Math.max(8, Math.floor((cellW * cellH) * 0.16));
+
+    for (let cy = 0; cy < rows; cy++) {
+      for (let cx = 0; cx < cols; cx++) {
+        if (cellHits[cy * cols + cx] >= minHitsPerCell) {
+          // Verifica vizinhança para garantir cluster contínuo (não ponto solto)
+          let neighbors = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = cx + dx;
+              const ny = cy + dy;
+              if (nx >= 0 && nx < cols && ny >= 0 && ny < rows) {
+                if (cellHits[ny * cols + nx] >= minHitsPerCell) neighbors++;
+              }
+            }
+          }
+          if (neighbors >= 2) {
+            activeCells.push({ cx, cy, hits: cellHits[cy * cols + cx] });
+          }
+        }
+      }
     }
 
-    const spanW = maxX - minX;
-    const spanH = maxY - minY;
-    // Rejeita ruído difuso de tela inteira ou manchas minúsculas sem forma de busto/cabeça
-    if (hits < 24 || weightSum <= 0.4 || spanW < 18 || spanH < 20 || spanW > w * 0.85) {
+    if (activeCells.length < 4) {
       return [];
     }
 
-    const ratio = spanH / Math.max(1, spanW);
-    if (ratio < 0.45 || ratio > 2.8) {
+    let minCx = cols, maxCx = -1, minCy = rows, maxCy = -1;
+    let sumX = 0, sumY = 0, wSum = 0;
+
+    for (let i = 0; i < activeCells.length; i++) {
+      const c = activeCells[i];
+      if (c.cx < minCx) minCx = c.cx;
+      if (c.cx > maxCx) maxCx = c.cx;
+      if (c.cy < minCy) minCy = c.cy;
+      if (c.cy > maxCy) maxCy = c.cy;
+      sumX += (c.cx + 0.5) * c.hits;
+      sumY += (c.cy + 0.5) * c.hits;
+      wSum += c.hits;
+    }
+
+    const spanCols = maxCx - minCx + 1;
+    const spanRows = maxCy - minCy + 1;
+
+    // Rejeita regiões estreitas demais, largas demais ou muito espalhadas
+    if (spanCols < 2 || spanRows < 2 || spanCols > 13 || spanRows > 14) {
       return [];
     }
 
-    const cx = sumX / weightSum;
-    const rawTop = Math.max(4, minY - 4);
-    const rawSpanW = Math.max(22, Math.min(w * 0.65, spanW * 1.1));
-    const upperH = Math.max(24, Math.min(h * 0.45, Math.max(spanH * 0.78, rawSpanW * 0.88)));
+    const aspect = spanRows / Math.max(1, spanCols);
+    if (aspect < 0.45 || aspect > 2.6) {
+      return [];
+    }
 
-    const nx = Math.max(0.02, (cx - rawSpanW * 0.5) / w);
-    const ny = Math.max(0.02, rawTop / h);
-    const nw = Math.min(0.96 - nx, rawSpanW / w);
-    const nh = Math.min(0.96 - ny, upperH / h);
+    const meanCx = sumX / Math.max(1, wSum);
+    const boxW = Math.min(0.68, Math.max(0.14, (spanCols / cols) * 1.45));
+    const boxH = Math.min(0.55, Math.max(0.14, (spanRows / rows) * 1.35));
 
-    const score = Math.min(0.90, 0.55 + (hits / 320) * 0.35);
-    return [{ nx, ny, nw, nh, score }];
+    const nx = Math.max(0.02, Math.min(0.98 - boxW, (meanCx / cols) - boxW * 0.5));
+    const ny = Math.max(0.02, Math.min(0.98 - boxH, (minCy / rows) - boxH * 0.12));
+
+    const confidence = Math.min(0.91, 0.56 + (activeCells.length / 26) * 0.35);
+    return [{ nx, ny, nw: boxW, nh: boxH, score: confidence }];
   }
 
   function mapVideoNormToCanvas(nx, ny, canvasW, canvasH, videoW, videoH, params) {
@@ -250,6 +291,12 @@
   }
 
   function updateTracks(rawBoxes, nowMs, canvasW, canvasH, videoW, videoH, params) {
+    if (!rawBoxes || rawBoxes.length === 0) {
+      trackerState.tracks = [];
+      trackerState.nextTrackId = 1;
+      return;
+    }
+
     const mapped = rawBoxes.map(b => {
       const p1 = mapVideoNormToCanvas(b.nx, b.ny, canvasW, canvasH, videoW, videoH, params);
       const p2 = mapVideoNormToCanvas(b.nx + b.nw, b.ny + b.nh, canvasW, canvasH, videoW, videoH, params);
@@ -269,6 +316,12 @@
         zone: distInfo.zone
       };
     }).filter(b => b.tw > 22 && b.th > 22);
+
+    if (mapped.length === 0) {
+      trackerState.tracks = [];
+      trackerState.nextTrackId = 1;
+      return;
+    }
 
     const used = new Set();
     mapped.forEach(det => {
@@ -329,14 +382,14 @@
       }
     });
 
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 130);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 110);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
     }
   }
 
   function stepTrackPhysics(nowMs) {
-    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 130);
+    trackerState.tracks = trackerState.tracks.filter(tr => (nowMs - tr.lastSeenMs) <= 110);
     if (trackerState.tracks.length === 0) {
       trackerState.nextTrackId = 1;
       return;
@@ -346,10 +399,10 @@
       const tr = trackerState.tracks[i];
       const predX = tr.tx + (tr.vx || 0) * 0.35;
       const predY = tr.ty + (tr.vy || 0) * 0.35;
-      tr.x += (predX - tr.x) * 0.78;
-      tr.y += (predY - tr.y) * 0.78;
-      tr.w += (tr.tw - tr.w) * 0.75;
-      tr.h += (tr.th - tr.h) * 0.75;
+      tr.x += (predX - tr.x) * 0.80;
+      tr.y += (predY - tr.y) * 0.80;
+      tr.w += (tr.tw - tr.w) * 0.78;
+      tr.h += (tr.th - tr.h) * 0.78;
       tr.vx *= 0.82;
       tr.vy *= 0.82;
     }
@@ -389,18 +442,18 @@
           const d = list[i];
           const bb = d.boundingBox;
           const cat = d.categories && d.categories[0];
-          if (bb && (!cat || cat.categoryName === 'person') && (cat ? cat.score >= 0.48 : true)) {
+          if (bb && (!cat || cat.categoryName === 'person') && (cat ? cat.score >= 0.50 : true)) {
             const cropped = cropToUpperChest(bb.originX / sw, bb.originY / sh, bb.width / sw, bb.height / sh);
             boxes.push({ ...cropped, score: cat ? cat.score : 0.88 });
           }
         }
       } else {
-        boxes = detectHumanUpperBodyFallback(videoEl);
+        boxes = detectStrictHumanFallback(videoEl);
       }
 
       updateTracks(boxes, nowMs, canvasW, canvasH, vw, vh, params);
     } catch (e) {
-      trackerState.engine = 'human-vision';
+      trackerState.engine = 'human-only';
       trackerState.tracks = [];
     } finally {
       trackerState.isInferring = false;
@@ -411,7 +464,7 @@
     ctx.clearRect(0, 0, w, h);
     stepTrackPhysics(nowMs);
 
-    // Só desenha se houver humano/rosto/busto detectado
+    // Só desenha quando há alvo humano válido
     if (trackerState.tracks.length === 0) {
       return;
     }
