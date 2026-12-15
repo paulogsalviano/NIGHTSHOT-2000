@@ -416,42 +416,42 @@ const FRAGMENT_SHADER_SOURCE = `
       float purpleMask = 1.0 - smoothstep(0.10, 0.65, lumaRaw);
       vcrCol += vec3(0.032, 0.004, 0.055) * purpleMask;
 
-      // Flares esbranquiçados / streak starburst nos pequenos pontos de brilho (grillz, joias, reflexos)
+      // Flares esbranquiçados / glint starburst equilibrados para pequenos brilhos e reflexos médios/maiores
       vec3 glintCross = vec3(0.0);
       float flareSteps[4];
-      flareSteps[0] = 0.006;
-      flareSteps[1] = 0.013;
-      flareSteps[2] = 0.022;
-      flareSteps[3] = 0.033;
+      flareSteps[0] = 0.008;
+      flareSteps[1] = 0.018;
+      flareSteps[2] = 0.031;
+      flareSteps[3] = 0.046;
 
       for (int i = 0; i < 4; i++) {
         float d = flareSteps[i];
-        float w = (1.0 - float(i) * 0.20);
-        // Eixo horizontal e vertical (cruz de flare de lente) + diagonais curtas para estrelinha
+        float w = (1.0 - float(i) * 0.22);
+        // Eixo horizontal e vertical (cruz de flare de lente) + diagonais suaves para estrelinha
         vec3 sH1 = texture2D(u_image, clamp(clampedUV + vec2( d, 0.0), 0.003, 0.997)).rgb;
         vec3 sH2 = texture2D(u_image, clamp(clampedUV + vec2(-d, 0.0), 0.003, 0.997)).rgb;
         vec3 sV1 = texture2D(u_image, clamp(clampedUV + vec2(0.0,  d * 0.62), 0.003, 0.997)).rgb;
         vec3 sV2 = texture2D(u_image, clamp(clampedUV + vec2(0.0, -d * 0.62), 0.003, 0.997)).rgb;
 
-        float lH1 = smoothstep(0.62, 0.95, max(max(sH1.r, sH1.g), sH1.b));
-        float lH2 = smoothstep(0.62, 0.95, max(max(sH2.r, sH2.g), sH2.b));
-        float lV1 = smoothstep(0.62, 0.95, max(max(sV1.r, sV1.g), sV1.b));
-        float lV2 = smoothstep(0.62, 0.95, max(max(sV2.r, sV2.g), sV2.b));
+        float lH1 = smoothstep(0.54, 0.92, max(max(sH1.r, sH1.g), sH1.b));
+        float lH2 = smoothstep(0.54, 0.92, max(max(sH2.r, sH2.g), sH2.b));
+        float lV1 = smoothstep(0.54, 0.92, max(max(sV1.r, sV1.g), sV1.b));
+        float lV2 = smoothstep(0.54, 0.92, max(max(sV2.r, sV2.g), sV2.b));
 
-        glintCross += vec3(0.97, 0.96, 1.0) * (lH1 + lH2) * 0.26 * w;
-        glintCross += vec3(0.97, 0.96, 1.0) * (lV1 + lV2) * 0.20 * w;
+        glintCross += vec3(0.97, 0.96, 1.0) * (lH1 + lH2) * 0.145 * w;
+        glintCross += vec3(0.97, 0.96, 1.0) * (lV1 + lV2) * 0.115 * w;
 
         if (i < 3) {
-          float dd = d * 0.65;
+          float dd = d * 0.68;
           vec3 sD1 = texture2D(u_image, clamp(clampedUV + vec2( dd,  dd * 0.62), 0.003, 0.997)).rgb;
           vec3 sD2 = texture2D(u_image, clamp(clampedUV + vec2(-dd,  dd * 0.62), 0.003, 0.997)).rgb;
           vec3 sD3 = texture2D(u_image, clamp(clampedUV + vec2( dd, -dd * 0.62), 0.003, 0.997)).rgb;
           vec3 sD4 = texture2D(u_image, clamp(clampedUV + vec2(-dd, -dd * 0.62), 0.003, 0.997)).rgb;
-          float lD = smoothstep(0.66, 0.96, max(max(sD1.r, sD1.g), sD1.b))
-                   + smoothstep(0.66, 0.96, max(max(sD2.r, sD2.g), sD2.b))
-                   + smoothstep(0.66, 0.96, max(max(sD3.r, sD3.g), sD3.b))
-                   + smoothstep(0.66, 0.96, max(max(sD4.r, sD4.g), sD4.b));
-          glintCross += vec3(0.96, 0.94, 1.0) * lD * 0.14 * w;
+          float lD = smoothstep(0.58, 0.94, max(max(sD1.r, sD1.g), sD1.b))
+                   + smoothstep(0.58, 0.94, max(max(sD2.r, sD2.g), sD2.b))
+                   + smoothstep(0.58, 0.94, max(max(sD3.r, sD3.g), sD3.b))
+                   + smoothstep(0.58, 0.94, max(max(sD4.r, sD4.g), sD4.b));
+          glintCross += vec3(0.96, 0.94, 1.0) * lD * 0.075 * w;
         }
       }
 
@@ -462,8 +462,8 @@ const FRAGMENT_SHADER_SOURCE = `
       vec3 flashTint = mix(vec3(0.96, 0.94, 1.0), vec3(1.0, 0.98, 1.0), specularFlash);
       vcrCol = mix(vcrCol, flashTint, clamp(flashClip * 0.68 + specularFlash * 0.34, 0.0, 0.96));
 
-      // Soma os flares esbranquiçados dos pequenos pontos de brilho
-      vcrCol += glintCross * (0.72 + u_bloom * 0.65);
+      // Soma os flares esbranquiçados com intensidade mais controlada e alcance maior para reflexos amplos
+      vcrCol += glintCross * (0.44 + u_bloom * 0.42);
 
       // Realce leve de cor/contraste médio para manter textura de pele, roupa, metal e detalhes
       float midTone = smoothstep(0.12, 0.72, lumaRaw) * (1.0 - smoothstep(0.72, 0.98, lumaRaw));
@@ -481,28 +481,38 @@ const FRAGMENT_SHADER_SOURCE = `
       float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.5, 0.0, 1.0);
       outputColor = mix(outputColor, vec3(1.0, 0.86, 0.92), bloomCore * 0.78);
     } else {
-      // Modo NightShot Fósforo Verde
+      // Modo NightShot: ao diminuir o slider, puxa um tom mais ciano até chegar a um P&B com leve traço das cores originais
       float baseMono = lumVec.g;
-      vec3 neutralIR = vec3(baseMono * 0.92, baseMono * 0.96, baseMono * 0.94);
+      vec3 bwBase = vec3(baseMono * 0.95, baseMono * 0.97, baseMono * 0.96);
+      vec3 subtleOrigTint = mix(bwBase, clamp(rawRGB * 1.04, 0.0, 1.0), 0.13);
+
+      vec3 cyanPhosphor;
+      cyanPhosphor.r = lumVec.r * 0.08;
+      cyanPhosphor.g = lumVec.g * 1.04;
+      cyanPhosphor.b = max(lumVec.b * 0.95, lumVec.g * 0.92);
+      vec3 cyanWithSubtleOrig = mix(cyanPhosphor, subtleOrigTint, 0.12);
 
       vec3 greenPhosphor;
       greenPhosphor.r = lumVec.r * 0.06 + (lumVec.r - lumVec.g) * 0.40;
       greenPhosphor.g = lumVec.g * 1.14;
       greenPhosphor.b = lumVec.b * 0.14 + (lumVec.b - lumVec.g) * 0.50;
 
-      // Mantém 100% do controle manual do slider NIGHT MODE mesmo com o IR ligado
-      outputColor = mix(neutralIR, greenPhosphor, u_nightLevel);
+      // 0.0 -> P&B com leve traço da cor original | ~0.45 -> ciano | 1.0 -> fósforo verde clássico
+      float toCyan = smoothstep(0.0, 0.45, u_nightLevel);
+      float toGreen = smoothstep(0.45, 1.0, u_nightLevel);
+      vec3 lowToMidTone = mix(subtleOrigTint, cyanWithSubtleOrig, toCyan);
+      outputColor = mix(lowToMidTone, greenPhosphor, toGreen);
 
       if (u_torchActive > 0.5) {
         // Círculo central translúcido moldado + difusão suave do que sobra do feixe no ambiente
         float translucentCenter = irCoreSpot * (0.26 + 0.46 * smoothstep(0.24, 0.90, lumVec.g));
         float ambientDiffuseLift = irSpillAmbient * (0.14 + 0.24 * lumVec.g);
-        vec3 irGlowTint = mix(vec3(0.11, 0.12, 0.11), vec3(0.04, 0.14, 0.06), u_nightLevel);
+        vec3 irGlowTint = mix(vec3(0.08, 0.13, 0.14), vec3(0.04, 0.14, 0.06), toGreen);
         outputColor += irGlowTint * (translucentCenter + ambientDiffuseLift);
       }
 
       float bloomCore = clamp(dot(bloomAccum, vec3(0.333)) * u_bloom * 3.5, 0.0, 1.0);
-      vec3 blownHighlight = mix(vec3(0.98, 1.0, 0.99), vec3(0.72, 1.0, 0.78), u_nightLevel);
+      vec3 blownHighlight = mix(vec3(0.95, 1.0, 1.0), vec3(0.72, 1.0, 0.78), toGreen);
       outputColor = mix(outputColor, blownHighlight, bloomCore * 0.82);
     }
 
